@@ -475,5 +475,4 @@ void oslSetDepthTest(int enabled) {
 	} else {
 		sceGuDisable(GU_DEPTH_TEST);
 	}
-	osl_alphaTestEnabled = enabled;
 }

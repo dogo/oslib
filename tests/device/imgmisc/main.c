@@ -56,6 +56,31 @@ int main() {
 	zeroed("new image in RAM", OSL_IN_RAM);
 	zeroed("new image in VRAM", OSL_IN_VRAM);
 
+	// oslFreeImageData on VRAM must clear img->data so a later oslDeleteImage doesn't double-free
+	OSL_IMAGE *v1 = oslCreateImage(32, 32, OSL_IN_VRAM, OSL_PF_8888);
+	oslFreeImageData(v1);
+	int dataCleared = (v1->data == NULL);
+	OSL_IMAGE *v2 = oslCreateImage(32, 32, OSL_IN_VRAM, OSL_PF_8888);
+	oslDeleteImage(v1);
+	OSL_IMAGE *v3 = oslCreateImage(32, 32, OSL_IN_VRAM, OSL_PF_8888);
+	int noOverlap = (v2 != NULL && v3 != NULL && v3->data != v2->data);
+	fprintf(f, "oslFreeImageData VRAM  cleared %d noOverlap %d %s\n",
+	        dataCleared, noOverlap, (dataCleared && noOverlap) ? "PASS" : "FAIL");
+	oslDeleteImage(v3);
+	oslDeleteImage(v2);
+
+	// oslSetDepthTest must not clobber osl_alphaTestEnabled
+	oslDisableAlphaTest();
+	oslSetDepthTest(1);
+	int alphaAfterDepthOn = osl_alphaTestEnabled;
+	oslSetAlphaTest(GU_GREATER, 0);
+	oslSetDepthTest(0);
+	int alphaAfterDepthOff = osl_alphaTestEnabled;
+	oslDisableAlphaTest();
+	fprintf(f, "oslSetDepthTest alpha  on->%d off->%d %s\n",
+	        alphaAfterDepthOn, alphaAfterDepthOff,
+	        (alphaAfterDepthOn == 0 && alphaAfterDepthOff == 1) ? "PASS" : "FAIL");
+
 	fprintf(f, "oslDeleteImage(NULL) ");
 	oslDeleteImage(NULL);
 	fprintf(f, "returned PASS\nDONE\n");
