@@ -101,6 +101,15 @@ static void unmanagedModeWithoutSetParameters(void) {
 	oslVramMgrSetParameters((void *)(uintptr_t)0xC0000000u, OSL_VRAM_SIZE);
 	CHECK(oslVramMgrAllocBlock(0x40000000) == NULL);
 
+	// Region crossing UINT32_MAX must be rejected by both SetParameters and AllocBlock
+	CHECK_EQ(oslVramMgrSetParameters((void *)(uintptr_t)0xFFFFFFF0u, 32), 0);
+	extern u32 osl_vramBase;
+	osl_vramBase = 0xFFFFFFF0u;
+	osl_vramSize = 32;
+	osl_currentVramPtr = 0xFFFFFFF0u;
+	CHECK(oslVramMgrAllocBlock(32) == NULL);
+	CHECK_EQ(osl_currentVramPtr, 0xFFFFFFF0u);
+
 	// Restore defaults for managed-mode tests
 	oslVramMgrSetParameters((void *)(uintptr_t)BASE, OSL_VRAM_SIZE);
 	osl_useVramManager = 1;

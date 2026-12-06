@@ -73,7 +73,9 @@ void *oslVramMgrAllocBlock(int blockSize) {
 	if (!osl_useVramManager) {
 		u32 used = osl_currentVramPtr - osl_vramBase;
 		// Memory overflow?
-		if (osl_currentVramPtr < osl_vramBase || used > (u32)osl_vramSize || (u32)blockSize > (u32)osl_vramSize - used)
+		if (osl_currentVramPtr < osl_vramBase || used > (u32)osl_vramSize ||
+		    (u32)blockSize > (u32)osl_vramSize - used ||
+		    (u32)blockSize > UINT32_MAX - osl_currentVramPtr)
 			return NULL;
 		u32 ptr = osl_currentVramPtr;
 		osl_currentVramPtr += (u32)blockSize;
@@ -196,6 +198,8 @@ int oslVramMgrSetParameters(void *baseAddr, int size) {
 	if (size < 0 || size > INT_MAX - 15)
 		return 0;
 	size = (size + 15) & ~15;
+	if ((u32)size > UINT32_MAX - (u32)(uintptr_t)baseAddr)
+		return 0;
 
 	// Without the manager, VRAM is handed out as a stack starting at baseAddr
 	if (!osl_useVramManager) {
