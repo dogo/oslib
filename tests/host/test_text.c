@@ -14,6 +14,9 @@ static int drawnCount = 0;
 static int fillRectCalls = 0;
 static int lastFillY0 = -1, lastFillY1 = -1;
 static OSL_FAST_VERTEX_COLOR32 vertexScratch[2];
+static char intraPrintLog[512];
+static int intraPrintCalls = 0;
+static int intraMeasureCalls = 0;
 
 static void resetDrawLog(void) {
 	drawnCount = 0;
@@ -21,6 +24,9 @@ static void resetDrawLog(void) {
 	fillRectCalls = 0;
 	lastFillY0 = -1;
 	lastFillY1 = -1;
+	intraPrintLog[0] = '\0';
+	intraPrintCalls = 0;
+	intraMeasureCalls = 0;
 }
 
 // Stubs for PSP GU / drawing / intraFont
@@ -128,7 +134,14 @@ void intraFontSetAltFont(intraFont *font, intraFont *alt) {
 }
 
 float intraFontPrint(intraFont *font, float x, float y, const char *text) {
-	(void)font; (void)x; (void)y; (void)text; return 0.0f;
+	(void)font; (void)x; (void)y;
+	intraPrintCalls++;
+	size_t cur = strlen(intraPrintLog);
+	size_t len = strlen(text);
+	if (cur + len < sizeof(intraPrintLog)) {
+		memcpy(intraPrintLog + cur, text, len + 1);
+	}
+	return 0.0f;
 }
 
 float intraFontPrintColumn(intraFont *font, float x, float y, float width, const char *text) {
@@ -137,7 +150,18 @@ float intraFontPrintColumn(intraFont *font, float x, float y, float width, const
 }
 
 float intraFontMeasureText(intraFont *font, const char *text) {
-	(void)font; (void)text; return 0.0f;
+	(void)font;
+	intraMeasureCalls++;
+	// Count UTF-8 code points (only non-continuation bytes start a character);
+	// a split 2-byte sequence produces a trailing lead byte in call 1 and an
+	// orphan continuation byte in call 2, so check intactness directly.
+	float width = 0.0f;
+	for (const unsigned char *p = (const unsigned char *)text; *p; p++) {
+		if ((*p & 0xC0) != 0x80) {
+			width += 8.0f;
+		}
+	}
+	return width;
 }
 
 // Helper to build a heap-backed 8x8 fixed-width OFT font (ASan redzones around charWidths)
@@ -208,6 +232,34 @@ static void textBoxByWordsHandlesLongWords(void) {
 		CHECK_EQ(drawnX[10 + i], i * 8);
 		CHECK_EQ(drawnY[10 + i], 8);
 	}
+
+	// Height-limit exit with a long word must not leak the heap buffer
+	resetDrawLog();
+	oslDrawTextBoxByWords(0, 0, 100, 4, longInput, 0);
+	CHECK_EQ(drawnCount, 0);
+
+	// UTF-8 intraFont: 48 ASCII chars + 2-byte UTF-8 "é" (\xC3\xA9) must be measured and drawn
+	// in a single intact call without splitting the multibyte sequence at byte 49
+	intraFont fakeIntra = { .texYSize = 8, .options = 0, .altFont = NULL };
+	OSL_FONT intra = makeTestFont();
+	intra.fontType = OSL_FONT_INTRA;
+	intra.intra = &fakeIntra;
+	oslSetFont(&intra);
+
+	char utf8Word[51];
+	memset(utf8Word, 'a', 48);
+	utf8Word[48] = (char)0xC3;
+	utf8Word[49] = (char)0xA9;
+	utf8Word[50] = '\0';
+
+	resetDrawLog();
+	oslDrawTextBoxByWords(0, 0, 480, 272, utf8Word, 0);
+	CHECK_EQ(intraMeasureCalls, 1);
+	CHECK_EQ(intraPrintCalls, 1);
+	CHECK(strcmp(intraPrintLog, utf8Word) == 0);
+
+	freeTestFont(&intra);
+	oslSetFont(&font);
 
 	// NULL guards
 	oslDrawTextBoxByWords(0, 0, 100, 100, NULL, 0);
