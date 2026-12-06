@@ -20,10 +20,12 @@ typedef uint32_t u32;
 #define oslMax(x, y) (((x) > (y)) ? (x) : (y))
 
 #include "pspsdk.h"
+#include "drawing.h"
 #include "VirtualFile.h"
 #include "vram_mgr.h"
 #include "audio.h"
 #include "bgm.h"
+#include "text.h"
 
 void oslHandleLoadNoFailError(const char *filename);
 extern int osl_quit;

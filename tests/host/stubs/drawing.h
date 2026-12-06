@@ -1,0 +1,83 @@
+#ifndef OSL_HOST_DRAWING_H
+#define OSL_HOST_DRAWING_H
+
+#include <stdint.h>
+
+typedef uint16_t u16;
+typedef uint32_t OSL_COLOR;
+
+#define OSL_PF_5650 0
+#define OSL_PF_5551 1
+#define OSL_PF_4444 2
+#define OSL_PF_8888 3
+#define OSL_PF_4BIT 4
+#define OSL_PF_8BIT 5
+
+#define OSL_IN_RAM  0
+#define OSL_IN_VRAM 1
+
+#define RGBA(r, g, b, a) (((r) & 0xff) | (((g) & 0xff) << 8) | (((b) & 0xff) << 16) | (((a) & 0xff) << 24))
+
+#define GU_SPRITES      6
+#define GU_TEXTURE_16BIT (2 << 0)
+#define GU_COLOR_8888    (7 << 2)
+#define GU_VERTEX_16BIT  (2 << 7)
+#define GU_TRANSFORM_2D  (1 << 23)
+
+typedef struct {
+	unsigned int color;
+	short x, y, z;
+} OSL_LINE_VERTEX_COLOR32;
+
+typedef struct {
+	short u, v;
+	unsigned int color;
+	short x, y, z;
+} OSL_FAST_VERTEX_COLOR32;
+
+typedef struct {
+	void *data;
+	int nElements;
+	int location;
+	int pixelFormat;
+} OSL_PALETTE;
+
+typedef struct {
+	void *data;
+	int sizeX, sizeY;
+	int realSizeX, realSizeY;
+	int sysSizeX, sysSizeY;
+	int totalSize;
+	int location;
+	int pixelFormat;
+	OSL_PALETTE *palette;
+} OSL_IMAGE;
+
+extern const u8 osl_pixelWidth[6];
+extern OSL_IMAGE *osl_curBuf;
+extern int osl_textureEnabled;
+extern int osl_intraInit;
+extern int osl_consolePosX, osl_consolePosY;
+
+#define oslGetImageLine(img, y) ((char *)((img)->data) + (y) * (((img)->realSizeX * osl_pixelWidth[(img)->pixelFormat]) >> 3))
+#define oslGetImagePixelAdr(img, x, y) (oslGetImageLine((img), (y)) + (((x) * osl_pixelWidth[(img)->pixelFormat]) >> 3))
+#define oslAddVramPrefixPtr(adr) ((void *)((int)(adr) | 0x04000000))
+
+void *sceGuGetMemory(int size);
+void sceGuDrawArray(int prim, int vtype, int count, const void *indices, const void *vertices);
+void sceKernelDcacheWritebackRange(const void *p, unsigned int size);
+void sceKernelDcacheWritebackInvalidateRange(const void *p, unsigned int size);
+
+OSL_IMAGE *oslCreateImage(int larg, int haut, short location, short pixelFormat);
+void oslDeleteImage(OSL_IMAGE *img);
+OSL_PALETTE *oslCreatePalette(int nElements, short pixelFormat);
+int oslBlendColor(OSL_COLOR color);
+void oslSetTexture(OSL_IMAGE *img);
+void oslEnableTexturing(void);
+void oslDisableTexturing(void);
+void oslSyncDrawing(void);
+void oslFlushDataCache(void);
+void oslDrawFillRect(int x0, int y0, int x1, int y1, OSL_COLOR color);
+void oslCls(void);
+
+#endif

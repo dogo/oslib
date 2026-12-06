@@ -40,3 +40,4 @@ target_link_libraries(test_audio PRIVATE pthread)
 # PSP: build the standby (power callback) code too; calloc: let the test fail allocations
 target_compile_definitions(test_audio PRIVATE PSP calloc=osl_test_calloc)
 osl_host_test(test_bgm audio/bgm.c vfile/VirtualFile.c vfile/vfsFile.c)
+osl_host_test(test_text text.c vfile/VirtualFile.c vfile/vfsFile.c)

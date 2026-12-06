@@ -1,0 +1,287 @@
+#include "oslib.h"
+#include "test.h"
+
+const u8 osl_pixelWidth[6] = { 16, 16, 16, 32, 4, 8 };
+OSL_IMAGE *osl_curBuf = NULL;
+int osl_textureEnabled = 0;
+int osl_intraInit = 0;
+
+// Recorded draw operations from text rendering
+static char drawnChars[512];
+static int drawnCount = 0;
+static int fillRectCalls = 0;
+static int lastFillY0 = -1, lastFillY1 = -1;
+static OSL_FAST_VERTEX_COLOR32 vertexScratch[2];
+
+static void resetDrawLog(void) {
+	drawnCount = 0;
+	drawnChars[0] = '\0';
+	fillRectCalls = 0;
+	lastFillY0 = -1;
+	lastFillY1 = -1;
+}
+
+// Stubs for PSP GU / drawing / intraFont
+void oslHandleLoadNoFailError(const char *filename) {
+	(void)filename;
+}
+
+void *sceGuGetMemory(int size) {
+	(void)size;
+	return vertexScratch;
+}
+
+void sceGuDrawArray(int prim, int vtype, int count, const void *indices, const void *vertices) {
+	(void)prim;
+	(void)count;
+	(void)indices;
+	if ((vtype & GU_TEXTURE_16BIT) && osl_curFont && osl_curFont->charPositions) {
+		const OSL_FAST_VERTEX_COLOR32 *v = (const OSL_FAST_VERTEX_COLOR32 *)vertices;
+		// Reverse-map (u, v) back to the character code for verification
+		int c = (v[0].u / 8) + (v[0].v / 8) * 64;
+		if (drawnCount < (int)sizeof(drawnChars) - 1) {
+			drawnChars[drawnCount++] = (char)c;
+			drawnChars[drawnCount] = '\0';
+		}
+	}
+}
+
+void sceKernelDcacheWritebackRange(const void *p, unsigned int size) {
+	(void)p; (void)size;
+}
+
+void sceKernelDcacheWritebackInvalidateRange(const void *p, unsigned int size) {
+	(void)p; (void)size;
+}
+
+OSL_IMAGE *oslCreateImage(int larg, int haut, short location, short pixelFormat) {
+	(void)larg; (void)haut; (void)location; (void)pixelFormat;
+	return NULL;
+}
+
+void oslDeleteImage(OSL_IMAGE *img) {
+	(void)img;
+}
+
+OSL_PALETTE *oslCreatePalette(int nElements, short pixelFormat) {
+	(void)nElements; (void)pixelFormat;
+	return NULL;
+}
+
+int oslBlendColor(OSL_COLOR color) {
+	return (int)color;
+}
+
+void oslSetTexture(OSL_IMAGE *img) {
+	(void)img;
+}
+
+void oslEnableTexturing(void) {
+	osl_textureEnabled = 1;
+}
+
+void oslDisableTexturing(void) {
+	osl_textureEnabled = 0;
+}
+
+void oslSyncDrawing(void) {
+}
+
+void oslFlushDataCache(void) {
+}
+
+void oslDrawFillRect(int x0, int y0, int x1, int y1, OSL_COLOR color) {
+	(void)x0; (void)x1; (void)color;
+	fillRectCalls++;
+	lastFillY0 = y0;
+	lastFillY1 = y1;
+}
+
+void oslCls(void) {
+}
+
+int intraFontInit(void) {
+	return 1;
+}
+
+void intraFontShutdown(void) {
+}
+
+intraFont *intraFontLoad(const char *filename, unsigned int options) {
+	(void)filename; (void)options; return NULL;
+}
+
+void intraFontUnload(intraFont *font) {
+	(void)font;
+}
+
+void intraFontSetStyle(intraFont *font, float size, unsigned int color, unsigned int shadowColor, float angle, unsigned int options) {
+	(void)font; (void)size; (void)color; (void)shadowColor; (void)angle; (void)options;
+}
+
+void intraFontSetAltFont(intraFont *font, intraFont *alt) {
+	(void)font; (void)alt;
+}
+
+float intraFontPrint(intraFont *font, float x, float y, const char *text) {
+	(void)font; (void)x; (void)y; (void)text; return 0.0f;
+}
+
+float intraFontPrintColumn(intraFont *font, float x, float y, float width, const char *text) {
+	(void)font; (void)x; (void)y; (void)width; (void)text;
+	return 0.0f;
+}
+
+float intraFontMeasureText(intraFont *font, const char *text) {
+	(void)font; (void)text; return 0.0f;
+}
+
+// Helper to build a heap-backed 8x8 fixed-width OFT font (ASan redzones around charWidths)
+static OSL_FONT makeTestFont(void) {
+	OSL_FONT font;
+	memset(&font, 0, sizeof(font));
+	font.fontType = OSL_FONT_OFT;
+	font.charWidth = 8;
+	font.charHeight = 8;
+	font.charWidths = (unsigned char *)malloc(256);
+	font.charPositions = (unsigned short *)malloc(256 * sizeof(unsigned short));
+	for (int i = 0; i < 256; i++) {
+		font.charWidths[i] = 8;
+		font.charPositions[i] = (unsigned short)((i % 64) * 8 + ((i / 64) << OSL_TEXT_TEXDECAL));
+	}
+	return font;
+}
+
+static void freeTestFont(OSL_FONT *font) {
+	free(font->charWidths);
+	free(font->charPositions);
+}
+
+// 1. oslDrawTextBoxByWords: 50+ char words must not overflow buffer[50] or desync text/text2
+static void textBoxByWordsHandlesLongWords(void) {
+	OSL_FONT font = makeTestFont();
+	oslSetFont(&font);
+
+	// Exactly 50 chars (used to lack NUL terminator)
+	char word50[51];
+	memset(word50, 'A', 50);
+	word50[50] = '\0';
+	resetDrawLog();
+	oslDrawTextBoxByWords(0, 0, 480, 272, word50, 0);
+	CHECK_EQ(drawnCount, 50);
+	CHECK(strcmp(drawnChars, word50) == 0);
+
+	// 60-char word followed by a space and a second word: must stay in sync and draw everything
+	char longInput[80];
+	for (int i = 0; i < 60; i++)
+		longInput[i] = (char)('a' + (i % 26));
+	strcpy(longInput + 60, " TAIL");
+
+	char expected[80];
+	memcpy(expected, longInput, 60);
+	strcpy(expected + 60, "TAIL"); // space advances x without drawing a glyph
+
+	resetDrawLog();
+	oslDrawTextBoxByWords(0, 0, 480, 272, longInput, 0);
+	CHECK_EQ(drawnCount, 64);
+	CHECK(strcmp(drawnChars, expected) == 0);
+
+	// NULL guards
+	oslDrawTextBoxByWords(0, 0, 100, 100, NULL, 0);
+	oslSetFont(NULL);
+	oslDrawTextBoxByWords(0, 0, 100, 100, "hello", 0);
+
+	freeTestFont(&font);
+}
+
+// 2. oslDrawTextBox and oslGetTextBoxHeight: bytes >= 0x80 must not sign-extend to negative indices
+static void textBoxHandlesHighBitChars(void) {
+	OSL_FONT font = makeTestFont();
+	oslSetFont(&font);
+
+	// Leading space triggers the word-measurement loop with bytes >= 0x80 (Latin-1 "éàü")
+	const char *text = "a \xE9\xE0\xFC";
+
+	resetDrawLog();
+	oslDrawTextBox(0, 0, 32, 64, text, 0);
+	// "a" (8px) + " " + 3 chars (32px) > 32 -> wraps before "\xE9\xE0\xFC"
+	CHECK_EQ(drawnCount, 4);
+	CHECK_EQ((unsigned char)drawnChars[0], 'a');
+	CHECK_EQ((unsigned char)drawnChars[1], 0xE9);
+	CHECK_EQ((unsigned char)drawnChars[2], 0xE0);
+	CHECK_EQ((unsigned char)drawnChars[3], 0xFC);
+
+	int hWrap = oslGetTextBoxHeight(32, 64, text, 0);
+	CHECK_EQ(hWrap, 16);
+
+	int hSingle = oslGetTextBoxHeight(80, 64, text, 0);
+	CHECK_EQ(hSingle, 8);
+
+	oslSetFont(NULL);
+	freeTestFont(&font);
+}
+
+// 3. oslConsolePrint: scrolling must copy rows [charHeight..sizeY) up to [0..sizeY-charHeight)
+static void consolePrintScrollsBuffer(void) {
+	OSL_FONT font = makeTestFont();
+	osl_sceFont = &font;
+	oslSetFont(&font);
+
+	enum { W = 64, H = 16 };
+	u32 *pixels = (u32 *)malloc(W * H * sizeof(u32));
+	for (int y = 0; y < H; y++) {
+		u32 marker = (y < 8) ? 0x11111111u : 0x22222222u;
+		for (int x = 0; x < W; x++)
+			pixels[y * W + x] = marker;
+	}
+
+	OSL_IMAGE buf;
+	memset(&buf, 0, sizeof(buf));
+	buf.data = pixels;
+	buf.sizeX = W;
+	buf.sizeY = H;
+	buf.realSizeX = W;
+	buf.realSizeY = H;
+	buf.totalSize = W * H * (int)sizeof(u32);
+	buf.location = OSL_IN_VRAM;
+	buf.pixelFormat = OSL_PF_8888;
+
+	osl_curBuf = &buf;
+	osl_consolePosX = 0;
+	osl_consolePosY = 8; // on the last line; a newline triggers scroll
+
+	resetDrawLog();
+	oslConsolePrint("\n");
+
+	// Top half (rows 0..7) must now hold what was in the bottom half (rows 8..15)
+	int topMatches = 1;
+	for (int i = 0; i < W * 8; i++) {
+		if (pixels[i] != 0x22222222u) {
+			topMatches = 0;
+			break;
+		}
+	}
+	CHECK(topMatches);
+	CHECK_EQ(osl_consolePosX, 0);
+	CHECK_EQ(osl_consolePosY, 8);
+	CHECK_EQ(fillRectCalls, 1);
+	CHECK_EQ(lastFillY0, 8);
+	CHECK_EQ(lastFillY1, 16);
+
+	osl_curBuf = NULL;
+	osl_sceFont = NULL;
+	oslSetFont(NULL);
+	free(pixels);
+	freeTestFont(&font);
+}
+
+int main(int argc, char **argv) {
+	const char *only = (argc > 1) ? argv[1] : NULL;
+	if (!only || !strcmp(only, "words"))
+		textBoxByWordsHandlesLongWords();
+	if (!only || !strcmp(only, "highbit"))
+		textBoxHandlesHighBitChars();
+	if (!only || !strcmp(only, "scroll"))
+		consolePrintScrollsBuffer();
+	return TEST_RESULT();
+}

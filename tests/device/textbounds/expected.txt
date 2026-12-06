@@ -2,4 +2,7 @@ font10.png   -> 10 letters (want 10) PASS
 font300.png  -> -1 letters (want -1) PASS
 oslDrawStringf 1500 chars -> returned PASS
 oslPrintf 1500 chars      -> returned PASS
+oslConsolePrint scroll    -> 0xff00ff00 (want 0xff00ff00) PASS
+oslGetTextBoxHeight 0xe9  -> 8 (want 8) PASS
+oslDrawTextBoxByWords 120 -> returned PASS
 DONE
