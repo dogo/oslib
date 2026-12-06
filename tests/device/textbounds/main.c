@@ -13,11 +13,27 @@ static FILE *f;
 static char text[1501];
 
 static void sfont(const char *file, int want) {
-	fprintf(f, "%-12s ", file);
+	fprintf(f, "%-15s ", file);
 	OSL_SFONT *s = oslLoadSFontFile((char *)file, OSL_PF_8888);
 	int got = s ? s->lettersCount : -1;
+	int pixelOk = 1;
+	if (s && want > 0 && got == want) {
+		u32 px = (u32)oslGetImagePixel(s->letters[0]->letter, 0, 0);
+		pixelOk = (px == 0xFFFFFFFFu);
+	}
 	if (s) oslDeleteSFont(s);
-	fprintf(f, "-> %d letters (want %d) %s\n", got, want, got == want ? "PASS" : "FAIL");
+	fprintf(f, "-> %d letters (want %d) %s\n", got, want, (got == want && pixelOk) ? "PASS" : "FAIL");
+}
+
+static void sfontEmptySafe(void) {
+	OSL_SFONT *s = oslLoadSFontFile("font0.png", OSL_PF_8888);
+	int w = 0, endX = 10;
+	if (s) {
+		w = oslGetSFontTextWidth(s, "abc");
+		endX = oslSFontDrawText(s, 10, 300, "abc");
+		oslDeleteSFont(s);
+	}
+	fprintf(f, "font0.png       -> w=%d endX=%d %s\n", w, endX, (w == 0 && endX == 10) ? "PASS" : "FAIL");
 }
 
 // Each in its own frame: the canary is checked when it returns
@@ -76,7 +92,10 @@ int main() {
 	setvbuf(f, NULL, _IONBF, 0); // keep what was written if a case crashes
 
 	sfont("font10.png", 10);
+	sfont("font10_rgb.png", 10);
+	sfont("font10_gray.png", 10);
 	sfont("font300.png", -1); // rejected
+	sfontEmptySafe();
 
 	memset(text, 'x', sizeof(text) - 1);
 	oslStartDrawing();

@@ -1,6 +1,7 @@
 #include "oslib.h"
 #include "sfont.h"
 #include <png.h>
+#include <stdint.h>
 
 ///////////////////////////////////////////////////////////////////////////////
 // Private functions
@@ -26,15 +27,14 @@ static int _getOffset(OSL_SFONT *sfont, unsigned char ch) {
 
 // Get the next power of 2 for a given width
 static u16 _getNextPower2(u16 width) {
-	u16 power = 1;
+	u32 power = 16;
 
 	// Find the next power of 2 greater than or equal to the width
 	while (power < width) {
-		power *= 2;
+		power <<= 1;
 	}
 
-	// Ensure the minimum power of 2 is 16
-	return (power < 16) ? 16 : power;
+	return (u16)power;
 }
 
 static void user_warning_fn(png_structp png_ptr, png_const_charp warning_msg) {
@@ -49,19 +49,25 @@ typedef struct {
 	u16 textureSizeY; // Height adjusted to the next power of 2
 } PNG_DATA;
 
+static void _deletePngImage(PNG_DATA *pngData);
+
 // Load a PNG image (OSLib cannot handle images bigger than 512x512)
 static PNG_DATA *_loadFromPNG(const char *filename) {
+	if (!filename)
+		return NULL;
+
 	// Allocate memory for PNG_DATA structure
 	PNG_DATA * volatile pngData = (PNG_DATA *)malloc(sizeof(PNG_DATA));
 	if (!pngData)
 		return NULL;
+	memset(pngData, 0, sizeof(PNG_DATA));
 
 	// Declare necessary variables
 	png_structp png_ptr = NULL;
 	png_infop info_ptr = NULL;
 	FILE *fp = NULL;
 	VIRTUAL_FILE *f = NULL;
-	u8 **rows = NULL;
+	u8 ** volatile rows = NULL;
 	unsigned int sig_read = 0;
 	int bit_depth, color_type, interlace_type;
 	png_uint_32 pw, ph;
@@ -79,6 +85,12 @@ static PNG_DATA *_loadFromPNG(const char *filename) {
 	const unsigned char *input = (const unsigned char *)oslReadEntireFileToMemory(f, &input_size);
 	const unsigned char *input_free = input;
 	VirtualFileClose(f);
+
+	if (!input || input_size <= 0) {
+		free((void *)input_free);
+		free(pngData);
+		return NULL;
+	}
 
 	// Open file in memory
 	fp = fmemopen((void *)input, input_size, "rb");
@@ -109,10 +121,11 @@ static PNG_DATA *_loadFromPNG(const char *filename) {
 
 	// Setup error handling for PNG reading
 	if (setjmp(png_jmpbuf(png_ptr))) {
+		free(rows);
 		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
 		fclose(fp);
 		free((void *)input_free);
-		free(pngData);
+		_deletePngImage(pngData);
 		return NULL;
 	}
 
@@ -122,13 +135,21 @@ static PNG_DATA *_loadFromPNG(const char *filename) {
 	png_read_info(png_ptr, info_ptr);
 	png_get_IHDR(png_ptr, info_ptr, &pw, &ph, &bit_depth, &color_type, &interlace_type, NULL, NULL);
 
+	if (pw == 0 || ph < 2 || pw > 32768 || ph > 32768) {
+		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+		fclose(fp);
+		free((void *)input_free);
+		_deletePngImage(pngData);
+		return NULL;
+	}
+
 	// Set size and texture dimensions
 	pngData->sizeX = (u16)pw;
 	pngData->sizeY = (u16)ph;
 	pngData->textureSizeX = _getNextPower2(pngData->sizeX);
 	pngData->textureSizeY = _getNextPower2(pngData->sizeY);
 
-	// Set various PNG transformations
+	// Set various PNG transformations to normalize output to 32-bit RGBA
 	png_set_strip_16(png_ptr);
 	png_set_packing(png_ptr);
 
@@ -138,23 +159,42 @@ static PNG_DATA *_loadFromPNG(const char *filename) {
 	if (color_type == PNG_COLOR_TYPE_GRAY && bit_depth < 8)
 		png_set_expand_gray_1_2_4_to_8(png_ptr);
 
-	if (png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS))
+	if (color_type == PNG_COLOR_TYPE_GRAY || color_type == PNG_COLOR_TYPE_GRAY_ALPHA)
+		png_set_gray_to_rgb(png_ptr);
+
+	if (png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS)) {
 		png_set_tRNS_to_alpha(png_ptr);
+	} else if (color_type == PNG_COLOR_TYPE_RGB ||
+	           color_type == PNG_COLOR_TYPE_GRAY ||
+	           color_type == PNG_COLOR_TYPE_PALETTE) {
+		png_set_filler(png_ptr, 0xFF, PNG_FILLER_AFTER);
+	}
 
 	if (interlace_type == PNG_INTERLACE_ADAM7) {
 		passes = png_set_interlace_handling(png_ptr);
-		png_read_update_info(png_ptr, info_ptr);
 	} else {
 		passes = 1;
 	}
 
+	png_read_update_info(png_ptr, info_ptr);
+
+	size_t texPixels = (size_t)pngData->textureSizeX * (size_t)pngData->textureSizeY;
+	if (texPixels > SIZE_MAX / sizeof(u32) ||
+	    png_get_rowbytes(png_ptr, info_ptr) > (size_t)pngData->textureSizeX * sizeof(u32)) {
+		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+		fclose(fp);
+		free((void *)input_free);
+		_deletePngImage(pngData);
+		return NULL;
+	}
+
 	// Allocate memory for raw image data
-	pngData->rawdata = (u32 *)memalign(16, pngData->textureSizeX * pngData->textureSizeY * sizeof(u32));
+	pngData->rawdata = (u32 *)memalign(16, texPixels * sizeof(u32));
 	if (!pngData->rawdata) {
 		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
 		fclose(fp);
 		free((void *)input_free);
-		free(pngData);
+		_deletePngImage(pngData);
 		return NULL;
 	}
 
@@ -164,14 +204,13 @@ static PNG_DATA *_loadFromPNG(const char *filename) {
 		png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
 		fclose(fp);
 		free((void *)input_free);
-		free(pngData->rawdata);
-		free(pngData);
+		_deletePngImage(pngData);
 		return NULL;
 	}
 
 	// Set row pointers for reading PNG data
 	for (int y = 0; y < pngData->sizeY; ++y) {
-		rows[y] = (u8 *)(pngData->rawdata + y * pngData->textureSizeX);
+		rows[y] = (u8 *)(pngData->rawdata + (size_t)y * pngData->textureSizeX);
 	}
 
 	// Read the PNG image data row by row
@@ -181,6 +220,7 @@ static PNG_DATA *_loadFromPNG(const char *filename) {
 
 	// Cleanup
 	free(rows);
+	rows = NULL;
 	png_read_end(png_ptr, info_ptr);
 	png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
 	fclose(fp);
@@ -217,12 +257,19 @@ static void _deletePngImage(PNG_DATA *pngData) {
 // Public functions
 ///////////////////////////////////////////////////////////////////////////////
 OSL_SFONT *oslLoadSFontFile(char *filename, int pixelFormat) {
+	if (!filename || pixelFormat < OSL_PF_5650 || pixelFormat > OSL_PF_8BIT) {
+		if (filename)
+			oslHandleLoadNoFailError(filename);
+		return NULL;
+	}
+
 	// Allocate memory for the OSL_SFONT structure
 	OSL_SFONT *sfont = (OSL_SFONT *)malloc(sizeof(OSL_SFONT));
 	if (!sfont) {
 		oslHandleLoadNoFailError(filename);
 		return NULL;
 	}
+	memset(sfont, 0, sizeof(OSL_SFONT));
 
 	// Load the PNG image
 	PNG_DATA *img = _loadFromPNG(filename);
@@ -323,10 +370,12 @@ int oslGetSFontTextWidth(OSL_SFONT *sfont, char *text) {
 	// Iterate through each character of the text
 	for (int k = 0; text[k] != '\0'; ++k) {
 		int offset = _getOffset(sfont, (unsigned char)text[k]);
-		if (offset < 0)
-			width += sfont->letters[0]->width; // Use the width of the first letter as a fallback
-		else
+		if (offset < 0) {
+			if (sfont->lettersCount > 0 && sfont->letters[0])
+				width += sfont->letters[0]->width; // Use the width of the first letter as a fallback
+		} else {
 			width += sfont->letters[offset]->width;
+		}
 	}
 
 	return width;
@@ -340,9 +389,10 @@ int oslSFontDrawText(OSL_SFONT *sfont, int x, int y, char *text) {
 	// Iterate through each character of the text
 	for (int k = 0; text[k] != '\0'; ++k) {
 		int offset = _getOffset(sfont, (unsigned char)text[k]);
-		if (offset < 0)
-			currentX += sfont->letters[0]->width; // Move by the width of the first letter as fallback
-		else {
+		if (offset < 0) {
+			if (sfont->lettersCount > 0 && sfont->letters[0])
+				currentX += sfont->letters[0]->width; // Move by the width of the first letter as fallback
+		} else {
 			oslDrawImageXY(sfont->letters[offset]->letter, currentX, y);
 			currentX += sfont->letters[offset]->width;
 		}

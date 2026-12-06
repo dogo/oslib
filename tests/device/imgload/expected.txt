@@ -21,3 +21,9 @@ cmyk.jpg         -> NULL PASS
 wide.png         colour   0/14400 alpha   0/14400 wrong PASS
 rgb8.png         colour key: 24/24 white keyed, 0 others PASS
 gray8.png        colour key: 24/24 white keyed, 0 others PASS
+write pal8.png     0/768 wrong PASS
+write pal4.png     0/768 wrong PASS
+write short      -> 0 PASS
+write mirrored   -> 0 PASS
+jpeg invalid pf  -> NULL PASS
+corrupt.jpg      -> NULL PASS

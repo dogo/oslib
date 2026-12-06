@@ -1,13 +1,27 @@
 #include "../../oslib.h"
 #include <jpeglib.h>
+#include <limits.h>
+#include <setjmp.h>
+#include <stdint.h>
 #include <stdio.h>
 
+struct osl_jpeg_error_mgr {
+	struct jpeg_error_mgr pub;
+	jmp_buf setjmp_buffer;
+};
+
+static void osl_jpeg_error_exit(j_common_ptr cinfo) {
+	struct osl_jpeg_error_mgr *myerr = (struct osl_jpeg_error_mgr *)cinfo->err;
+	longjmp(myerr->setjmp_buffer, 1);
+}
+
 OSL_IMAGE *oslLoadImageFileJPG(char *filename, int location, int pixelFormat) {
-	if (!filename) {
+	if (!filename || pixelFormat < OSL_PF_5650 || pixelFormat > OSL_PF_8BIT) {
 		return NULL;
 	}
 
-	OSL_IMAGE *img = NULL;
+	OSL_IMAGE * volatile img = NULL;
+	unsigned char * volatile row_buf = NULL;
 	const unsigned char *input = NULL, *input_free = NULL;
 	int input_size = 0;
 
@@ -28,7 +42,8 @@ OSL_IMAGE *oslLoadImageFileJPG(char *filename, int location, int pixelFormat) {
 	input_free = input;
 	VirtualFileClose(f);
 
-	if (!input) {
+	if (!input || input_size <= 0) {
+		free((void *)input_free);
 		return NULL;
 	}
 
@@ -39,45 +54,73 @@ OSL_IMAGE *oslLoadImageFileJPG(char *filename, int location, int pixelFormat) {
 	}
 
 	struct jpeg_decompress_struct cinfo;
-	struct jpeg_error_mgr jerr;
+	struct osl_jpeg_error_mgr jerr;
 
-	cinfo.err = jpeg_std_error(&jerr);
-	jpeg_create_decompress(&cinfo);
-	jpeg_stdio_src(&cinfo, infile);
-	jpeg_read_header(&cinfo, TRUE);
+	memset(&cinfo, 0, sizeof(cinfo));
+	cinfo.err = jpeg_std_error(&jerr.pub);
+	jerr.pub.error_exit = osl_jpeg_error_exit;
 
-	// The loop below reads RGB triplets: libjpeg expands grey to them, but can't convert CMYK
-	cinfo.out_color_space = JCS_RGB;
-
-	// Create image structure
-	int width = cinfo.image_width;
-	int height = cinfo.image_height;
-	if (cinfo.num_components == 1 || cinfo.num_components == 3)
-		img = oslCreateImage(width, height, imgLocation, pixelFormat);
-
-	if (img) {
-		jpeg_start_decompress(&cinfo);
-		JSAMPROW row_pointer[1];
-		row_pointer[0] = (unsigned char *)malloc(cinfo.output_width * cinfo.output_components);
-
-		if (row_pointer[0]) {
-			JDIMENSION x;
-			while (cinfo.output_scanline < cinfo.image_height) {
-				jpeg_read_scanlines(&cinfo, row_pointer, 1);
-				for (x = 0; x < cinfo.image_width; x++) {
-					unsigned int pixelValue = row_pointer[0][x * 3] |
-					                          (row_pointer[0][x * 3 + 1] << 8) |
-					                          (row_pointer[0][x * 3 + 2] << 16) |
-					                          (0xFF << 24); // Alpha channel
-					oslSetImagePixel(img, x, cinfo.output_scanline - 1,
-					                 oslConvertColor(pixelFormat, OSL_PF_8888, pixelValue));
-				}
-			}
-			free(row_pointer[0]);
-			jpeg_finish_decompress(&cinfo);
-		} else {
+	if (setjmp(jerr.setjmp_buffer)) {
+		free(row_buf);
+		if (img) {
 			oslDeleteImage(img);
 			img = NULL;
+		}
+		jpeg_destroy_decompress(&cinfo);
+		fclose(infile);
+		free((void *)input_free);
+		oslHandleLoadNoFailError(filename);
+		return NULL;
+	}
+
+	jpeg_create_decompress(&cinfo);
+	jpeg_stdio_src(&cinfo, infile);
+	if (jpeg_read_header(&cinfo, TRUE) == JPEG_HEADER_OK) {
+		// The loop below reads RGB triplets: libjpeg expands grey to them, but can't convert CMYK
+		cinfo.out_color_space = JCS_RGB;
+
+		// Create image structure
+		if (cinfo.image_width > 0 && cinfo.image_height > 0 &&
+		    cinfo.image_width <= INT_MAX && cinfo.image_height <= INT_MAX &&
+		    (cinfo.num_components == 1 || cinfo.num_components == 3)) {
+			int width = (int)cinfo.image_width;
+			int height = (int)cinfo.image_height;
+			img = oslCreateImage(width, height, imgLocation, pixelFormat);
+
+			if (img) {
+				jpeg_start_decompress(&cinfo);
+				if (cinfo.output_width != (JDIMENSION)width ||
+				    cinfo.output_height != (JDIMENSION)height ||
+				    cinfo.output_components != 3 ||
+				    cinfo.output_width > SIZE_MAX / (size_t)cinfo.output_components) {
+					oslDeleteImage(img);
+					img = NULL;
+				} else {
+					row_buf = (unsigned char *)malloc((size_t)cinfo.output_width * (size_t)cinfo.output_components);
+					if (row_buf) {
+						JSAMPROW row_pointer[1];
+						row_pointer[0] = row_buf;
+						JDIMENSION x;
+						while (cinfo.output_scanline < cinfo.output_height) {
+							jpeg_read_scanlines(&cinfo, row_pointer, 1);
+							for (x = 0; x < cinfo.output_width; x++) {
+								unsigned int pixelValue = row_buf[x * 3] |
+								                          (row_buf[x * 3 + 1] << 8) |
+								                          (row_buf[x * 3 + 2] << 16) |
+								                          (0xFFU << 24); // Alpha channel
+								oslSetImagePixel(img, x, cinfo.output_scanline - 1,
+								                 oslConvertColor(pixelFormat, OSL_PF_8888, pixelValue));
+							}
+						}
+						free(row_buf);
+						row_buf = NULL;
+						jpeg_finish_decompress(&cinfo);
+					} else {
+						oslDeleteImage(img);
+						img = NULL;
+					}
+				}
+			}
 		}
 	}
 

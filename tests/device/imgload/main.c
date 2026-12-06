@@ -82,10 +82,69 @@ static void rejected(const char *file) {
 	if (img) oslDeleteImage(img);
 }
 
+static void checkWritePngRoundtrip(const char *name, int format) {
+	char srcFile[32], outFile[32], ref[32];
+	snprintf(srcFile, sizeof(srcFile), "%s.png", name);
+	snprintf(outFile, sizeof(outFile), "out_%s.png", name);
+	snprintf(ref, sizeof(ref), "%s.rgba", name);
+	FILE *r = fopen(ref, "rb");
+	int got = r ? fread(want, 1, 32 * 24 * 4, r) : 0;
+	if (r) fclose(r);
+
+	OSL_IMAGE *src = oslLoadImageFilePNG(srcFile, OSL_IN_RAM | OSL_SWIZZLED, format);
+	int wrote = src ? oslWriteImageFilePNG(src, outFile, OSL_WRI_ALPHA) : 0;
+	if (src) oslDeleteImage(src);
+
+	OSL_IMAGE *img = wrote ? oslLoadImageFilePNG(outFile, OSL_IN_RAM | OSL_UNSWIZZLED, OSL_PF_8888) : NULL;
+	remove(outFile);
+	if (!img || got != 32 * 24 * 4 || img->sizeX != 32 || img->sizeY != 24) {
+		fprintf(f, "write %-10s roundtrip failed FAIL\n", srcFile);
+		if (img) oslDeleteImage(img);
+		return;
+	}
+	int bad = 0;
+	for (int y = 0; y < 24; y++)
+		for (int x = 0; x < 32; x++) {
+			u32 p = oslGetImagePixel(img, x, y);
+			const unsigned char *w = want + (y * 32 + x) * 4;
+			u32 fwant = w[0] | (w[1] << 8) | (w[2] << 16) | ((u32)w[3] << 24);
+			if (p != fwant) bad++;
+		}
+	oslDeleteImage(img);
+	fprintf(f, "write %-10s %3d/768 wrong %s\n", srcFile, bad, bad == 0 ? "PASS" : "FAIL");
+}
+
+static void checkWritePngErrors(void) {
+	OSL_IMAGE *img = oslLoadImageFilePNG("rgba8.png", OSL_IN_RAM | OSL_UNSWIZZLED, OSL_PF_8888);
+	int mirroredRes = -1, shortWriteRes = -1;
+	if (img) {
+		unsigned char tiny[16];
+		oslSetTempFileData(tiny, sizeof(tiny), &VF_MEMORY);
+		shortWriteRes = oslWriteImageFilePNG(img, oslGetTempFileName(), OSL_WRI_ALPHA);
+		oslSetTempFileData(NULL, 0, NULL);
+
+		oslMirrorImageH(img);
+		mirroredRes = oslWriteImageFilePNG(img, "out_mirrored.png", OSL_WRI_ALPHA);
+		remove("out_mirrored.png");
+		oslDeleteImage(img);
+	}
+	fprintf(f, "write short      -> %d %s\n", shortWriteRes, shortWriteRes == 0 ? "PASS" : "FAIL");
+	fprintf(f, "write mirrored   -> %d %s\n", mirroredRes, mirroredRes == 0 ? "PASS" : "FAIL");
+}
+
+static void checkInvalidJpgFormat(void) {
+	OSL_IMAGE *a = oslLoadImageFileJPG("jpeg.jpg", OSL_IN_RAM | OSL_UNSWIZZLED, -1);
+	OSL_IMAGE *b = oslLoadImageFileJPG("jpeg.jpg", OSL_IN_RAM | OSL_UNSWIZZLED, 99);
+	fprintf(f, "jpeg invalid pf  -> %s %s\n", (!a && !b) ? "NULL" : "image", (!a && !b) ? "PASS" : "FAIL");
+	if (a) oslDeleteImage(a);
+	if (b) oslDeleteImage(b);
+}
+
 int main() {
 	oslInit(0);
 	oslInitGfx(OSL_PF_8888, 1);
 	f = fopen("result.txt", "w");
+	setvbuf(f, NULL, _IONBF, 0);
 	check("rgba8", "png", 0);
 	check("rgb8", "png", 0);
 	check("rgba16", "png", 1);
@@ -109,6 +168,11 @@ int main() {
 	checkSized("wide", "png", 0, 600, 24);
 	colourKey("rgb8.png");
 	colourKey("gray8.png");
+	checkWritePngRoundtrip("pal8", OSL_PF_8BIT);
+	checkWritePngRoundtrip("pal4", OSL_PF_4BIT);
+	checkWritePngErrors();
+	checkInvalidJpgFormat();
+	rejected("corrupt.jpg");
 	fclose(f);
 	oslEndGfx();
 	sceKernelExitGame();
