@@ -1,4 +1,6 @@
 #include "oslib.h"
+#include <limits.h>
+#include <stdint.h>
 
 int osl_autoSwizzleImages = 1;
 
@@ -8,13 +10,53 @@ int osl_autoSwizzleImages = 1;
         L'image fera en réalité sysSizeX*sizeY*pixelDepth octets (sizeY aligné à 8).
  */
 OSL_IMAGE *oslCreateImage(int larg, int haut, short location, short pixelFormat) {
+	if (larg <= 0 || haut <= 0 || larg > UINT16_MAX || haut > UINT16_MAX)
+		return NULL;
+	if (pixelFormat < OSL_PF_5650 || pixelFormat > OSL_PF_8BIT)
+		return NULL;
+
+	u32 sysX = (larg > 512) ? (u32)larg : (u32)oslGetNextPower2(larg);
+	u32 sysY = (haut > 512) ? (u32)haut : (u32)oslGetNextPower2(haut);
+
+	u32 realX = (osl_alignBuffer & 1) ? sysX : (u32)larg;
+	// [OPTIMISER] Apparemment, la largeur doit être alignée au quad-word
+	u32 alignX = (u32)(128 / osl_pixelWidth[pixelFormat]);
+	if (realX % alignX) {
+		realX = ((realX / alignX) + 1) * alignX;
+	}
+#ifdef PSP
+	u32 realY = (u32)haut;
+	// Aligner aux 8 pixels
+	if (osl_alignBuffer & 2) {
+		if (realY & 7)
+			realY = (realY & ~7u) + 8u;
+	}
+#else
+	u32 realY = sysY;
+#endif
+
+	// Bidouille pour aligner quand même sysSizeX et sysSizeY
+	if (larg > 512)
+		sysX = realX;
+	if (haut > 512)
+		sysY = realY;
+
+	if (realX > UINT16_MAX || realY > UINT16_MAX || sysX > UINT16_MAX || sysY > UINT16_MAX)
+		return NULL;
+
+	// Taille (en octets) -> pixelWidth est exprimé en bits (calcul en 64 bits pour éviter tout overflow)
+	u64 rowBytes = ((u64)realX * (u64)osl_pixelWidth[pixelFormat]) >> 3;
+	u64 totalBytes = rowBytes * (u64)realY;
+	if (totalBytes == 0 || totalBytes > (u64)INT_MAX)
+		return NULL;
+
 	OSL_IMAGE *img;
 	img = (OSL_IMAGE *)malloc(sizeof(OSL_IMAGE));
 	if (!img)
 		goto _error;
 	memset(img, 0, sizeof(OSL_IMAGE));
-	img->sizeX = larg;
-	img->sizeY = haut;
+	img->sizeX = (u16)larg;
+	img->sizeY = (u16)haut;
 	// Taille
 	img->stretchX = larg;
 	img->stretchY = haut;
@@ -22,60 +64,18 @@ OSL_IMAGE *oslCreateImage(int larg, int haut, short location, short pixelFormat)
 	img->offsetX0 = img->offsetY0 = 0;
 	img->offsetX1 = larg, img->offsetY1 = haut;
 
-	/*	if (pixelFormat == OSL_PF_5650)
-	                img->alpha.fxType = OSL_FX_NONE;
-	        else
-	                img->alpha.fxType = OSL_FX_RGBA;
-	        img->alpha.fxCoeffSrc = 0xff;*/
-
-	if (img->sizeX > 512) {
-		// Plus besoin d'aligner parce que la PSP ne supporte de toute façon pas les textures plus grandes
-		//		img->sysSizeX = (img->sizeX + 511) & ~511;
-		img->sysSizeX = img->sizeX;
-	} else
-		img->sysSizeX = oslGetNextPower2(img->sizeX);
-
-	if (img->sizeY > 512)
-		// Plus besoin d'aligner parce que la PSP ne supporte de toute façon pas les textures plus grandes
-		//		img->sysSizeY = (img->sizeY + 511) & ~511;
-		img->sysSizeY = img->sizeY;
-	else
-		img->sysSizeY = oslGetNextPower2(img->sizeY);
-
-	/*	img->sysSizeX = oslGetNextPower2(img->sizeX);
-	        img->sysSizeY = oslGetNextPower2(img->sizeY);*/
+	img->sysSizeX = (u16)sysX;
+	img->sysSizeY = (u16)sysY;
+	img->realSizeX = (u16)realX;
+	img->realSizeY = (u16)realY;
 
 	img->location = location & OSL_LOCATION_MASK;
 	img->pixelFormat = pixelFormat;
 	oslImageSetAutoStrip(img, 1);
 	oslImageIsSwizzledSet(img, 0);
 	oslImageIsCopySet(img, 0);
-	img->realSizeX = (osl_alignBuffer & 1) ? img->sysSizeX : img->sizeX;
-	// [OPTIMISER] Apparemment, la largeur doit être alignée au quad-word
-	if (img->realSizeX % (128 / osl_pixelWidth[pixelFormat])) {
-		img->realSizeX /= (128 / osl_pixelWidth[pixelFormat]);
-		img->realSizeX++;
-		img->realSizeX *= (128 / osl_pixelWidth[pixelFormat]);
-	}
-#ifdef PSP
-	img->realSizeY = img->sizeY;
-	// Aligner aux 8 pixels
-	if (osl_alignBuffer & 2) {
-		if (img->realSizeY & 7)
-			img->realSizeY = ((img->realSizeY) & ~7) + 8;
-	}
-#else
-	img->realSizeY = img->sysSizeY;
-#endif
 
-	// Bidouille pour aligner quand même sysSizeX et sysSizeY
-	if (img->sizeX > 512)
-		img->sysSizeX = img->realSizeX;
-	if (img->sizeY > 512)
-		img->sysSizeY = img->realSizeY;
-
-	// Taille (en octets) -> pixelWidth est exprimé en bits (multiplié par 8)
-	img->totalSize = (img->realSizeX * img->realSizeY * osl_pixelWidth[img->pixelFormat]) >> 3;
+	img->totalSize = (int)totalBytes;
 	img->palette = NULL;
 
 	if (!oslAllocImageData(img, location))

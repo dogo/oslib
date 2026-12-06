@@ -27,7 +27,7 @@ static void sfont(const char *file, int want) {
 
 static void sfontEmptySafe(void) {
 	OSL_SFONT *s = oslLoadSFontFile("font0.png", OSL_PF_8888);
-	int w = 0, endX = 10;
+	int w = -1, endX = -1;
 	if (s) {
 		w = oslGetSFontTextWidth(s, "abc");
 		endX = oslSFontDrawText(s, 10, 300, "abc");

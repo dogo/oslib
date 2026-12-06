@@ -116,20 +116,42 @@ static void checkWritePngRoundtrip(const char *name, int format) {
 
 static void checkWritePngErrors(void) {
 	OSL_IMAGE *img = oslLoadImageFilePNG("rgba8.png", OSL_IN_RAM | OSL_UNSWIZZLED, OSL_PF_8888);
-	int mirroredRes = -1, shortWriteRes = -1;
+	int mirroredRes = -1, shortWriteRes = -1, negOffsetRes = -1, negPalRes = -1;
 	if (img) {
 		unsigned char tiny[16];
 		oslSetTempFileData(tiny, sizeof(tiny), &VF_MEMORY);
 		shortWriteRes = oslWriteImageFilePNG(img, oslGetTempFileName(), OSL_WRI_ALPHA);
 		oslSetTempFileData(NULL, 0, NULL);
 
+		img->offsetX0 = -0.5f;
+		negOffsetRes = oslWriteImageFilePNG(img, "out_negoff.png", OSL_WRI_ALPHA);
+		remove("out_negoff.png");
+		img->offsetX0 = 0.0f;
+
 		oslMirrorImageH(img);
 		mirroredRes = oslWriteImageFilePNG(img, "out_mirrored.png", OSL_WRI_ALPHA);
 		remove("out_mirrored.png");
 		oslDeleteImage(img);
 	}
+	OSL_IMAGE *pal = oslLoadImageFilePNG("pal8.png", OSL_IN_RAM | OSL_UNSWIZZLED, OSL_PF_8BIT);
+	if (pal && pal->palette) {
+		short orig = pal->palette->nElements;
+		pal->palette->nElements = -1;
+		negPalRes = oslWriteImageFilePNG(pal, "out_negpal.png", OSL_WRI_ALPHA);
+		remove("out_negpal.png");
+		pal->palette->nElements = orig;
+	}
+	if (pal) oslDeleteImage(pal);
 	fprintf(f, "write short      -> %d %s\n", shortWriteRes, shortWriteRes == 0 ? "PASS" : "FAIL");
 	fprintf(f, "write mirrored   -> %d %s\n", mirroredRes, mirroredRes == 0 ? "PASS" : "FAIL");
+	fprintf(f, "write neg offset -> %d %s\n", negOffsetRes, negOffsetRes == 0 ? "PASS" : "FAIL");
+	fprintf(f, "write neg pal    -> %d %s\n", negPalRes, negPalRes == 0 ? "PASS" : "FAIL");
+}
+
+static void checkCreateImageOverflow(void) {
+	OSL_IMAGE *big = oslCreateImage(16385, 8192, OSL_IN_RAM, OSL_PF_8888);
+	fprintf(f, "create overflow  -> %s %s\n", big ? "image" : "NULL", big ? "FAIL" : "PASS");
+	if (big) oslDeleteImage(big);
 }
 
 static void checkInvalidJpgFormat(void) {
@@ -171,6 +193,7 @@ int main() {
 	checkWritePngRoundtrip("pal8", OSL_PF_8BIT);
 	checkWritePngRoundtrip("pal4", OSL_PF_4BIT);
 	checkWritePngErrors();
+	checkCreateImageOverflow();
 	checkInvalidJpgFormat();
 	rejected("corrupt.jpg");
 	fclose(f);

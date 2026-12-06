@@ -26,10 +26,21 @@ int oslWriteImageFilePNG(OSL_IMAGE *img, const char *filename, int flags) {
 
 	const int isPaletted = (img->pixelFormat == OSL_PF_8BIT || img->pixelFormat == OSL_PF_4BIT);
 	if (isPaletted) {
-		if (!img->palette || !img->palette->data ||
+		if (!img->palette || !img->palette->data || img->palette->nElements <= 0 ||
 		    img->palette->pixelFormat < OSL_PF_5650 || img->palette->pixelFormat > OSL_PF_8888) {
 			return 0;
 		}
+	}
+
+	if (img->sizeX == 0 || img->sizeY == 0) {
+		return 0;
+	}
+
+	if (!(img->offsetX0 >= 0.0f && img->offsetX0 < (float)img->sizeX) ||
+	    !(img->offsetY0 >= 0.0f && img->offsetY0 < (float)img->sizeY) ||
+	    !(img->offsetX1 > img->offsetX0 && img->offsetX1 <= (float)img->sizeX) ||
+	    !(img->offsetY1 > img->offsetY0 && img->offsetY1 <= (float)img->sizeY)) {
+		return 0;
 	}
 
 	int x0 = (int)img->offsetX0;
@@ -107,7 +118,7 @@ int oslWriteImageFilePNG(OSL_IMAGE *img, const char *filename, int flags) {
 			int color = oslGetImagePixel(img, (unsigned int)(x + x0), (unsigned int)(y + y0));
 
 			if (isPaletted) {
-				if (color < 0 || (u32)color >= img->palette->nElements) {
+				if (color < 0 || color >= img->palette->nElements) {
 					color = 0;
 				} else {
 					color = oslConvertColorEx(img->palette, OSL_PF_8888, img->pixelFormat, color);

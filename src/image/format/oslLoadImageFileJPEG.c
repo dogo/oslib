@@ -1,6 +1,5 @@
 #include "../../oslib.h"
 #include <jpeglib.h>
-#include <limits.h>
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -81,7 +80,7 @@ OSL_IMAGE *oslLoadImageFileJPG(char *filename, int location, int pixelFormat) {
 
 		// Create image structure
 		if (cinfo.image_width > 0 && cinfo.image_height > 0 &&
-		    cinfo.image_width <= INT_MAX && cinfo.image_height <= INT_MAX &&
+		    cinfo.image_width <= UINT16_MAX && cinfo.image_height <= UINT16_MAX &&
 		    (cinfo.num_components == 1 || cinfo.num_components == 3)) {
 			int width = (int)cinfo.image_width;
 			int height = (int)cinfo.image_height;
