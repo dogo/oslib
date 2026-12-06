@@ -815,7 +815,7 @@ void oslDrawTextBox(int x0, int y0, int x1, int y1, const char *text, int format
 			x2 = x;
 			// Measure the width of the word
 			do {
-				x2 += osl_curFont->charWidths[(int)(*text2++)];
+				x2 += osl_curFont->charWidths[(unsigned char)(*text2++)];
 				if (x2 > x1) {
 					text++;
 					goto newline;
@@ -847,6 +847,10 @@ newline:
 }
 
 void oslDrawTextBoxByWords(int x0, int y0, int x1, int y1, const char *text, int format) {
+	if (!osl_curFont || !text) {
+		return;
+	}
+
 	char buffer[50];
 	int charCount;
 	unsigned char c;
@@ -854,37 +858,53 @@ void oslDrawTextBoxByWords(int x0, int y0, int x1, int y1, const char *text, int
 	const char *text2 = text;
 
 	while (*text2) {
-		memset(buffer, '\0', sizeof(buffer));
 		charCount = 0;
 		x2 = 0;
 
-		// Extract a word
+		// Extract the complete word
 		while (*text2 != '\n' && *text2 != ' ' && *text2) {
 			charCount++;
 			text2++;
 		}
 
 		if (charCount > 0) {
-			strncpy(buffer, text, charCount);
-			x2 = oslGetStringWidth(buffer);
+			char *word = buffer;
+			char *heapBuf = NULL;
+			if ((size_t)charCount >= sizeof(buffer)) {
+				heapBuf = (char *)malloc((size_t)charCount + 1);
+				if (!heapBuf) {
+					return;
+				}
+				word = heapBuf;
+			}
+
+			memcpy(word, text, charCount);
+			word[charCount] = '\0';
+			x2 = oslGetStringWidth(word);
 
 			// Check if the word fits in the current line, else move to the next line
 			if ((x + x2) > x1) {
 				x = x0;
 				y += osl_curFont->charHeight;
-				if (y > y1) break;
+				if (y > y1) {
+					free(heapBuf);
+					break;
+				}
 			}
 
-			// Draw the word
-			oslDrawString(x, y, buffer);
+			// Draw the intact word
+			oslDrawString(x, y, word);
+			free(heapBuf);
 			text += charCount;
 			x += x2;
 		}
 
 		// Handle spaces
 		if (*text2 == ' ') {
-			c = *text;
-			x += osl_curFont->charWidths[c];
+			c = (unsigned char)*text;
+			if (osl_curFont->charWidths) {
+				x += osl_curFont->charWidths[c];
+			}
 			text2++;
 			text++;
 		}
@@ -914,11 +934,11 @@ void oslInitConsole() {
 }
 
 void oslMoveMem(void *dst, const void *src, int size) {
-	unsigned long *fdst = (unsigned long *)dst;
-	const unsigned long *fsrc = (const unsigned long *)src;
+	u32 *fdst = (u32 *)dst;
+	const u32 *fsrc = (const u32 *)src;
 
 	// Copy memory in chunks of 4 bytes
-	while (size > 0) {
+	while (size >= 4) {
 		*fdst++ = *fsrc++;
 		size -= 4;
 	}
@@ -957,11 +977,9 @@ void oslConsolePrint(const char *str) {
 				oslSyncDrawing();
 
 				// Move the buffer contents up to create space for new text
-				oslMoveMem(
-					oslAddVramPrefixPtr(oslGetImageLine(osl_curBuf, 0)),
-					oslAddVramPrefixPtr(oslGetImageLine(osl_curBuf, osl_curFont->charHeight)),
-					osl_curBuf->totalSize - (int)oslGetImageLine(osl_curBuf, osl_curFont->charHeight)
-					);
+				char *dstLine = oslGetImageLine(osl_curBuf, 0);
+				char *srcLine = oslGetImageLine(osl_curBuf, osl_curFont->charHeight);
+				oslMoveMem(dstLine, srcLine, osl_curBuf->totalSize - (int)(srcLine - dstLine));
 
 				// Clear the bottom line of the buffer
 				oslFlushDataCache();
@@ -1030,7 +1048,7 @@ int oslGetTextBoxHeight(int width, int maxHeight, const char *text, int format) 
 			text2 = text;
 			x2 = x;
 			do {
-				x2 += osl_curFont->charWidths[(int)(*text2++)];
+				x2 += osl_curFont->charWidths[(unsigned char)(*text2++)];
 				if (x2 > width) {
 					text++;
 					goto newline;

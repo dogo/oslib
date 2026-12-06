@@ -29,6 +29,46 @@ __attribute__((noinline)) static void printf1500(void) {
 	oslPrintf("%s", text);
 }
 
+__attribute__((noinline)) static void drawTextBoxByWordsLong(void) {
+	char word[128];
+	memset(word, 'x', 120);
+	strcpy(word + 120, " tail");
+	oslDrawTextBoxByWords(0, 300, 480, 364, word, 0);
+}
+
+static void checkConsoleScroll(void) {
+	oslSyncDrawing();
+	u32 *fb = (u32 *)oslGetUncachedPtr(osl_curBuf->data);
+	int stride = osl_curBuf->realSizeX;
+	for (int y = 0; y < osl_curBuf->sizeY; y++) {
+		u32 color = (y < osl_sceFont->charHeight) ? 0xFF0000FFu : 0xFF00FF00u;
+		for (int x = 0; x < osl_curBuf->sizeX; x++)
+			fb[y * stride + x] = color;
+	}
+	oslFlushDataCache();
+	osl_consolePosX = 0;
+	osl_consolePosY = osl_curBuf->sizeY - osl_sceFont->charHeight;
+	oslConsolePrint("\n");
+	oslSyncDrawing();
+	u32 topPixel = fb[0];
+	fprintf(f, "oslConsolePrint scroll    -> 0x%08x (want 0xff00ff00) %s\n",
+	        (unsigned int)topPixel, topPixel == 0xFF00FF00u ? "PASS" : "FAIL");
+}
+
+static void checkHighBitTextBox(void) {
+	unsigned char widthsBuf[512];
+	memset(widthsBuf, 200, 256);
+	memset(widthsBuf + 256, 8, 256);
+	OSL_FONT *oldFont = osl_curFont;
+	OSL_FONT custom = *osl_sceFont;
+	custom.charWidths = widthsBuf + 256;
+	oslSetFont(&custom);
+	int h = oslGetTextBoxHeight(60, 64, "a \xE9", 0);
+	oslDrawTextBox(0, 300, 60, 364, "a \xE9", 0);
+	oslSetFont(oldFont);
+	fprintf(f, "oslGetTextBoxHeight 0xe9  -> %d (want 8) %s\n", h, h == 8 ? "PASS" : "FAIL");
+}
+
 int main() {
 	oslInit(0);
 	oslInitGfx(OSL_PF_8888, 1);
@@ -45,6 +85,11 @@ int main() {
 	fprintf(f, "-> returned PASS\n");
 	fprintf(f, "oslPrintf 1500 chars      ");
 	printf1500();
+	fprintf(f, "-> returned PASS\n");
+	checkConsoleScroll();
+	checkHighBitTextBox();
+	fprintf(f, "oslDrawTextBoxByWords 120 ");
+	drawTextBoxByWordsLong();
 	fprintf(f, "-> returned PASS\n");
 	oslEndDrawing();
 
