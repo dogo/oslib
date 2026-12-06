@@ -8,6 +8,8 @@ int osl_intraInit = 0;
 
 // Recorded draw operations from text rendering
 static char drawnChars[512];
+static short drawnX[512];
+static short drawnY[512];
 static int drawnCount = 0;
 static int fillRectCalls = 0;
 static int lastFillY0 = -1, lastFillY1 = -1;
@@ -40,6 +42,8 @@ void sceGuDrawArray(int prim, int vtype, int count, const void *indices, const v
 		// Reverse-map (u, v) back to the character code for verification
 		int c = (v[0].u / 8) + (v[0].v / 8) * 64;
 		if (drawnCount < (int)sizeof(drawnChars) - 1) {
+			drawnX[drawnCount] = v[0].x;
+			drawnY[drawnCount] = v[0].y;
 			drawnChars[drawnCount++] = (char)c;
 			drawnChars[drawnCount] = '\0';
 		}
@@ -185,6 +189,25 @@ static void textBoxByWordsHandlesLongWords(void) {
 	oslDrawTextBoxByWords(0, 0, 480, 272, longInput, 0);
 	CHECK_EQ(drawnCount, 64);
 	CHECK(strcmp(drawnChars, expected) == 0);
+
+	// 10 chars + space (88px) + 50-char word (400px) in a 480px box: the complete 50-char word
+	// does not fit on line 0 (88 + 400 > 480), so all 50 glyphs must wrap together to line 1 (y = 8)
+	char wrapInput[80];
+	memcpy(wrapInput, "0123456789 ", 11);
+	memset(wrapInput + 11, 'A', 50);
+	wrapInput[61] = '\0';
+
+	resetDrawLog();
+	oslDrawTextBoxByWords(0, 0, 480, 272, wrapInput, 0);
+	CHECK_EQ(drawnCount, 60);
+	for (int i = 0; i < 10; i++) {
+		CHECK_EQ(drawnX[i], i * 8);
+		CHECK_EQ(drawnY[i], 0);
+	}
+	for (int i = 0; i < 50; i++) {
+		CHECK_EQ(drawnX[10 + i], i * 8);
+		CHECK_EQ(drawnY[10 + i], 8);
+	}
 
 	// NULL guards
 	oslDrawTextBoxByWords(0, 0, 100, 100, NULL, 0);

@@ -861,16 +861,25 @@ void oslDrawTextBoxByWords(int x0, int y0, int x1, int y1, const char *text, int
 		charCount = 0;
 		x2 = 0;
 
-		// Extract a word (or a chunk that fits in buffer)
-		while (*text2 != '\n' && *text2 != ' ' && *text2 && charCount < (int)sizeof(buffer) - 1) {
+		// Extract the complete word
+		while (*text2 != '\n' && *text2 != ' ' && *text2) {
 			charCount++;
 			text2++;
 		}
 
 		if (charCount > 0) {
-			memcpy(buffer, text, charCount);
-			buffer[charCount] = '\0';
-			x2 = oslGetStringWidth(buffer);
+			// Measure the complete word in bounded chunks before deciding whether to wrap
+			int measured = 0;
+			while (measured < charCount) {
+				int chunk = charCount - measured;
+				if (chunk > (int)sizeof(buffer) - 1) {
+					chunk = (int)sizeof(buffer) - 1;
+				}
+				memcpy(buffer, text + measured, chunk);
+				buffer[chunk] = '\0';
+				x2 += oslGetStringWidth(buffer);
+				measured += chunk;
+			}
 
 			// Check if the word fits in the current line, else move to the next line
 			if ((x + x2) > x1) {
@@ -879,10 +888,20 @@ void oslDrawTextBoxByWords(int x0, int y0, int x1, int y1, const char *text, int
 				if (y > y1) break;
 			}
 
-			// Draw the word
-			oslDrawString(x, y, buffer);
+			// Draw the complete word on the chosen line in bounded chunks
+			int drawn = 0;
+			while (drawn < charCount) {
+				int chunk = charCount - drawn;
+				if (chunk > (int)sizeof(buffer) - 1) {
+					chunk = (int)sizeof(buffer) - 1;
+				}
+				memcpy(buffer, text + drawn, chunk);
+				buffer[chunk] = '\0';
+				oslDrawString(x, y, buffer);
+				x += oslGetStringWidth(buffer);
+				drawn += chunk;
+			}
 			text += charCount;
-			x += x2;
 		}
 
 		// Handle spaces
