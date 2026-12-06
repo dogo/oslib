@@ -1,4 +1,5 @@
 #include "oslib.h"
+#include <limits.h>
 
 /*
     Note: seek ne retourne plus rien!
@@ -47,11 +48,11 @@ VIRTUAL_FILE *VirtualFileOpen(void *param1, int param2, int type, int mode) {
 		}
 	}
 
-	if (type >= 0) {
+	if (type >= 0 && type < VirtualFileSourcesNb && VirtualFileSources[type] && VirtualFileSources[type]->fOpen) {
 		f = (VIRTUAL_FILE *)malloc(sizeof(*f));
 		if (f) {
 			memset(f, 0, sizeof(*f));
-			f->type = type;
+			f->type = (unsigned short)type;
 			if (!VirtualFileGetSource(f)->fOpen(param1, param2, type, mode, f)) {
 				free(f);
 				f = NULL;
@@ -62,9 +63,12 @@ VIRTUAL_FILE *VirtualFileOpen(void *param1, int param2, int type, int mode) {
 }
 
 int VirtualFileClose(VIRTUAL_FILE *f) {
-	int result = VirtualFileGetSource(f)->fClose(f);
-	if (result)
-		free(f);
+	if (!f)
+		return 0;
+	int result = 0;
+	if (f->type < VirtualFileSourcesNb && VirtualFileSources[f->type] && VirtualFileSources[f->type]->fClose)
+		result = VirtualFileGetSource(f)->fClose(f);
+	free(f);
 	return result;
 }
 
@@ -160,38 +164,61 @@ int vfsMemPutc(int caractere, VIRTUAL_FILE *f) {
 
 char *vfsMemGets(char *str, int maxLen, VIRTUAL_FILE *f) {
 	const int blockSize = SMALL_BLOCK_SIZE;
-	int offset = 0, i, size;
-	while (1) {
-		size_t maxRead = oslMin(maxLen - offset - 1, blockSize);
-		size = VirtualFileRead(str + offset, 1, maxRead, f);
-		if (offset + size < maxLen)
-			str[offset + size] = 0;
-		for (i = offset; i < offset + blockSize; i++) {
-			if (str[i] == 0)
-				return str;
-			// Handle \r\n (Windows)
+	int offset = 0;
+
+	if (!str || maxLen <= 0 || !f)
+		return NULL;
+
+	if (maxLen == 1) {
+		str[0] = '\0';
+		return str;
+	}
+
+	while (offset < maxLen - 1) {
+		int remaining = (maxLen - 1) - offset;
+		size_t maxRead = (size_t)oslMin(remaining, blockSize);
+		int size = VirtualFileRead(str + offset, 1, maxRead, f);
+		if (size < 0) {
+			str[offset] = '\0';
+			return NULL;
+		}
+		if (size == 0) {
+			if (offset == 0)
+				return NULL;
+			str[offset] = '\0';
+			return str;
+		}
+		if ((size_t)size > maxRead)
+			size = (int)maxRead;
+
+		for (int i = offset; i < offset + size; i++) {
+			// Handle \r and \r\n (Windows)
 			if (str[i] == '\r') {
-				str[i] = 0;
-				if (i + 1 >= offset + blockSize) {
-					char temp[1];
-					int tempSize;
-					tempSize = VirtualFileRead(temp, 1, 1, f);
-					if (!(tempSize > 0 && temp[0] == '\n'))
-						i--;
+				str[i] = '\0';
+				if (i + 1 < offset + size) {
+					int consumed = (str[i + 1] == '\n') ? 2 : 1;
+					int rewind = (offset + size) - (i + consumed);
+					if (rewind > 0)
+						VirtualFileSeek(f, -rewind, SEEK_CUR);
 				} else {
-					if (str[i + 1] == '\n')
-						i++;
+					char nextChar;
+					int nextSize = VirtualFileRead(&nextChar, 1, 1, f);
+					if (nextSize > 0 && nextChar != '\n')
+						VirtualFileSeek(f, -1, SEEK_CUR);
 				}
-				VirtualFileSeek(f, -size + (i - offset) + 1, SEEK_CUR);
 				return str;
 			} else if (str[i] == '\n') {
-				str[i] = 0;
-				VirtualFileSeek(f, -size + (i - offset) + 1, SEEK_CUR);
+				str[i] = '\0';
+				int rewind = (offset + size) - (i + 1);
+				if (rewind > 0)
+					VirtualFileSeek(f, -rewind, SEEK_CUR);
 				return str;
 			}
 		}
-		offset += blockSize;
+		offset += size;
 	}
+
+	str[offset] = '\0';
 	return str;
 }
 
@@ -240,6 +267,8 @@ VIRTUAL_FILE_SOURCE vfsMemory = {
 
 // Adds files to the list
 int oslAddVirtualFileList(OSL_VIRTUALFILENAME *vfl, int numberOfEntries) {
+	if (!vfl || numberOfEntries <= 0)
+		return 0;
 	// Need to allocate more?
 	if (numberOfEntries + osl_virtualFileListNumber > osl_virtualFileListSize) {
 		int finalSize = numberOfEntries + osl_virtualFileListNumber;
@@ -263,6 +292,8 @@ int oslAddVirtualFileList(OSL_VIRTUALFILENAME *vfl, int numberOfEntries) {
 }
 
 void oslRemoveVirtualFileList(OSL_VIRTUALFILENAME *vfl, int numberOfEntries) {
+	if (!vfl || numberOfEntries <= 0 || !osl_virtualFileList)
+		return;
 	int i;
 	for (i = 0; i <= osl_virtualFileListNumber - numberOfEntries; i++) {
 		// Try to find it in the list
@@ -272,6 +303,7 @@ void oslRemoveVirtualFileList(OSL_VIRTUALFILENAME *vfl, int numberOfEntries) {
 				memmove(osl_virtualFileList + i, osl_virtualFileList + i + numberOfEntries,
 				        (osl_virtualFileListNumber - i - numberOfEntries) * sizeof(*osl_virtualFileList));
 			osl_virtualFileListNumber -= numberOfEntries;
+			i--;
 		}
 	}
 }
@@ -311,10 +343,11 @@ void VirtualFileInit() {
 	oslSetDefaultVirtualFileSource(VF_FILE);
 
 	// Allocate data for the virtual file list
-	osl_virtualFileListSize = DEFAULT_TABLE_SIZE;
+	if (!osl_virtualFileList) {
+		osl_virtualFileList = (OSL_VIRTUALFILENAME *)malloc(DEFAULT_TABLE_SIZE * sizeof(OSL_VIRTUALFILENAME));
+		osl_virtualFileListSize = osl_virtualFileList ? DEFAULT_TABLE_SIZE : 0;
+	}
 	osl_virtualFileListNumber = 0;
-	// I suppose it never fails
-	osl_virtualFileList = (OSL_VIRTUALFILENAME *)malloc(DEFAULT_TABLE_SIZE * sizeof(OSL_VIRTUALFILENAME));
 
 	osl_tempFile.name = osl_tempFileName;
 	osl_tempFile.type = NULL;
@@ -322,11 +355,18 @@ void VirtualFileInit() {
 
 // Read an entire file into memory
 void *oslReadEntireFileToMemory(VIRTUAL_FILE *f, int *fileSize) {
+	if (!f)
+		return NULL;
+
 	void *block = NULL;
 	int add = 0;
 	int size = 0, readSize, finalSize = 0;
 
 	do {
+		if (size > INT_MAX - BLOCK_SIZE) {
+			free(block);
+			return NULL;
+		}
 		size += BLOCK_SIZE;
 
 		if (block == NULL) {
@@ -347,6 +387,10 @@ void *oslReadEntireFileToMemory(VIRTUAL_FILE *f, int *fileSize) {
 		}
 
 		readSize = VirtualFileRead((char *)block + add, 1, BLOCK_SIZE, f);
+		if (readSize < 0) {
+			free(block);
+			return NULL;
+		}
 		add += BLOCK_SIZE;
 		finalSize += readSize;
 	} while (readSize >= BLOCK_SIZE);

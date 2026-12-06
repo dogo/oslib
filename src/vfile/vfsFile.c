@@ -37,7 +37,7 @@ int vfsFileWrite(const void *ptr, size_t size, size_t n, VIRTUAL_FILE *f) {
 int vfsFileRead(void *ptr, size_t size, size_t n, VIRTUAL_FILE *f) {
 	int readSize = sceIoRead(_file_, ptr, size * n);
 
-	if (readSize < size * n) {
+	if (readSize < 0 || (size_t)readSize < size * n) {
 		f->userData |= FLAG_EOF; // Set EOF flag if less data was read
 	}
 
