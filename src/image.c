@@ -47,7 +47,7 @@ OSL_IMAGE *oslCreateImage(int larg, int haut, short location, short pixelFormat)
 	// Taille (en octets) -> pixelWidth est exprimé en bits (calcul en 64 bits pour éviter tout overflow)
 	u64 rowBytes = ((u64)realX * (u64)osl_pixelWidth[pixelFormat]) >> 3;
 	u64 totalBytes = rowBytes * (u64)realY;
-	if (totalBytes == 0 || totalBytes > (u64)INT_MAX)
+	if (totalBytes == 0 || totalBytes > (u64)(INT_MAX - 63))
 		return NULL;
 
 	OSL_IMAGE *img;
@@ -138,6 +138,9 @@ void *oslAllocImageData(OSL_IMAGE *img, int location) {
 		oslFreeImageData(img);
 
 	// Allocate some memory for the new image
+	if (img->totalSize <= 0 || (size_t)img->totalSize > SIZE_MAX - 63) {
+		return NULL;
+	}
 	switch (location) {
 	case OSL_IN_VRAM:
 		img->data = oslVramMgrAllocBlock(img->totalSize);
@@ -147,7 +150,7 @@ void *oslAllocImageData(OSL_IMAGE *img, int location) {
 		// Own whole cache lines (64 bytes): pixels are written through the uncached pointer
 		// (oslSetImagePixel), and a line shared with a neighbour's cached writes would be
 		// written back over them
-		img->data = memalign(64, (img->totalSize + 63) & ~63);
+		img->data = memalign(64, ((size_t)img->totalSize + 63) & ~(size_t)63);
 		break;
 
 	default:

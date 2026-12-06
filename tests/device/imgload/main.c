@@ -150,8 +150,14 @@ static void checkWritePngErrors(void) {
 
 static void checkCreateImageOverflow(void) {
 	OSL_IMAGE *big = oslCreateImage(16385, 8192, OSL_IN_RAM, OSL_PF_8888);
-	fprintf(f, "create overflow  -> %s %s\n", big ? "image" : "NULL", big ? "FAIL" : "PASS");
+	int savedAlign = osl_alignBuffer;
+	osl_alignBuffer = 1;
+	OSL_IMAGE *roundOverflow = oslCreateImage(32764, 16386, OSL_IN_RAM, OSL_PF_8888);
+	osl_alignBuffer = savedAlign;
+	int ok = (!big && !roundOverflow);
+	fprintf(f, "create overflow  -> %s %s\n", ok ? "NULL" : "image", ok ? "PASS" : "FAIL");
 	if (big) oslDeleteImage(big);
+	if (roundOverflow) oslDeleteImage(roundOverflow);
 }
 
 static void checkInvalidJpgFormat(void) {
