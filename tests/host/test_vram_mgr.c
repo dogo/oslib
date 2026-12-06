@@ -73,14 +73,54 @@ static void shrinkBelowAllocatedIsRejected(void) {
 	oslVramMgrFreeBlock(a, 1536 << 10);
 }
 
-int main(void) {
+// Calling oslVramMgrSetParameters before oslVramMgrInit must fail safely instead of reading osl_vramBlocks[-1]
+static void setParametersBeforeInitIsRejected(void) {
+	CHECK_EQ(oslVramMgrSetParameters((void *)(uintptr_t)BASE, 1 << 20), 0);
+}
+
+// Unmanaged mode without oslVramMgrSetParameters must start at osl_vramBase, allow exact full-size
+// allocations (no >= off-by-one), reject u32 wraparound, and clamp underflow on free
+static void unmanagedModeWithoutSetParameters(void) {
+	osl_useVramManager = 0;
 	oslVramMgrInit();
-	allocRoundsTo16AndIsContiguous();
-	rejectsInvalidSizes();
-	freedHoleIsReused();
-	freeingEverythingCoalesces();
-	unknownBlockIsRejected();
-	shrinkBelowAllocatedIsRejected();
-	growsBlockTablePastDefaultSize();
+
+	void *a = oslVramMgrAllocBlock(16);
+	CHECK_EQ(addr(a), BASE);
+	CHECK(oslVramMgrFreeBlock(a, 16));
+
+	// Exact full VRAM size must fit
+	void *full = oslVramMgrAllocBlock(OSL_VRAM_SIZE);
+	CHECK_EQ(addr(full), BASE);
+	CHECK(oslVramMgrAllocBlock(16) == NULL);
+
+	// Huge free must clamp to BASE rather than wrapping around u32
+	CHECK(oslVramMgrFreeBlock(full, 0x70000000));
+	CHECK_EQ(osl_currentVramPtr, BASE);
+
+	// Huge size that would wrap osl_currentVramPtr + blockSize must be rejected
+	oslVramMgrSetParameters((void *)(uintptr_t)0xC0000000u, OSL_VRAM_SIZE);
+	CHECK(oslVramMgrAllocBlock(0x40000000) == NULL);
+
+	// Restore defaults for managed-mode tests
+	oslVramMgrSetParameters((void *)(uintptr_t)BASE, OSL_VRAM_SIZE);
+	osl_useVramManager = 1;
+}
+
+int main(int argc, char **argv) {
+	const char *only = (argc > 1) ? argv[1] : NULL;
+	if (!only || !strcmp(only, "preinit"))
+		setParametersBeforeInitIsRejected();
+	if (!only || !strcmp(only, "unmanaged"))
+		unmanagedModeWithoutSetParameters();
+	if (!only || !strcmp(only, "managed")) {
+		oslVramMgrInit();
+		allocRoundsTo16AndIsContiguous();
+		rejectsInvalidSizes();
+		freedHoleIsReused();
+		freeingEverythingCoalesces();
+		unknownBlockIsRejected();
+		shrinkBelowAllocatedIsRejected();
+		growsBlockTablePastDefaultSize();
+	}
 	return TEST_RESULT();
 }

@@ -114,8 +114,10 @@ void oslFreeImageData(OSL_IMAGE *img) {
 		if (img->location == OSL_IN_RAM) {
 			free(img->data);
 			img->data = NULL;
-		} else if (img->location == OSL_IN_VRAM)
+		} else if (img->location == OSL_IN_VRAM) {
 			oslVramMgrFreeBlock(img->data, img->totalSize);
+			img->data = NULL;
+		}
 	}
 }
 
