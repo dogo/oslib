@@ -202,6 +202,26 @@ static void removeVirtualFileListRemovesAdjacentDuplicates(void) {
 	CHECK(oslAddVirtualFileList(list, 1));
 	oslRemoveVirtualFileList(list, 1);
 	CHECK_EQ(osl_virtualFileListNumber, before);
+
+	// Removing an entry via a pointer into osl_virtualFileList (e.g. from oslFindFileInVirtualFilenameList)
+	// must not delete unrelated entries shifted into that slot
+	static char blobA[] = "a", blobB[] = "b", blobC[] = "c";
+	OSL_VIRTUALFILENAME entries[] = {
+		{ "ram:/a.txt", blobA, 1, &VF_MEMORY },
+		{ "ram:/b.txt", blobB, 1, &VF_MEMORY },
+		{ "ram:/c.txt", blobC, 1, &VF_MEMORY },
+	};
+	CHECK(oslAddVirtualFileList(entries, 3));
+	OSL_VIRTUALFILENAME *found = oslFindFileInVirtualFilenameList("ram:/a.txt", VF_AUTO);
+	CHECK(found != NULL);
+	if (found)
+		oslRemoveVirtualFileList(found, 1);
+	CHECK_EQ(osl_virtualFileListNumber, before + 2);
+	CHECK(oslFindFileInVirtualFilenameList("ram:/a.txt", VF_AUTO) == NULL);
+	CHECK(oslFindFileInVirtualFilenameList("ram:/b.txt", VF_AUTO) != NULL);
+	CHECK(oslFindFileInVirtualFilenameList("ram:/c.txt", VF_AUTO) != NULL);
+	oslRemoveVirtualFileList(entries + 1, 2);
+	CHECK_EQ(osl_virtualFileListNumber, before);
 }
 
 int main(int argc, char **argv) {

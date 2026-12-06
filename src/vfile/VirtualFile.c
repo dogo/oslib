@@ -292,12 +292,29 @@ int oslAddVirtualFileList(OSL_VIRTUALFILENAME *vfl, int numberOfEntries) {
 }
 
 void oslRemoveVirtualFileList(OSL_VIRTUALFILENAME *vfl, int numberOfEntries) {
-	if (!vfl || numberOfEntries <= 0 || !osl_virtualFileList)
+	if (!vfl || numberOfEntries <= 0 || !osl_virtualFileList || numberOfEntries > osl_virtualFileListNumber)
 		return;
-	int i;
-	for (i = 0; i <= osl_virtualFileListNumber - numberOfEntries; i++) {
+
+	size_t patternBytes = (size_t)numberOfEntries * sizeof(*vfl);
+	OSL_VIRTUALFILENAME stackCopy[4];
+	OSL_VIRTUALFILENAME *heapCopy = NULL;
+	const OSL_VIRTUALFILENAME *pattern;
+
+	// Copy the target entries before compacting: vfl may point into osl_virtualFileList itself
+	if ((size_t)numberOfEntries <= sizeof(stackCopy) / sizeof(stackCopy[0])) {
+		memcpy(stackCopy, vfl, patternBytes);
+		pattern = stackCopy;
+	} else {
+		heapCopy = (OSL_VIRTUALFILENAME *)malloc(patternBytes);
+		if (!heapCopy)
+			return;
+		memcpy(heapCopy, vfl, patternBytes);
+		pattern = heapCopy;
+	}
+
+	for (int i = 0; i <= osl_virtualFileListNumber - numberOfEntries; i++) {
 		// Try to find it in the list
-		if (!memcmp(osl_virtualFileList + i, vfl, numberOfEntries * sizeof(OSL_VIRTUALFILENAME))) {
+		if (!memcmp(osl_virtualFileList + i, pattern, patternBytes)) {
 			// Shift the remaining entries
 			if (osl_virtualFileListNumber - i - numberOfEntries > 0)
 				memmove(osl_virtualFileList + i, osl_virtualFileList + i + numberOfEntries,
@@ -306,6 +323,8 @@ void oslRemoveVirtualFileList(OSL_VIRTUALFILENAME *vfl, int numberOfEntries) {
 			i--;
 		}
 	}
+
+	free(heapCopy);
 }
 
 OSL_VIRTUALFILENAME *oslFindFileInVirtualFilenameList(const char *fname, int type) {
