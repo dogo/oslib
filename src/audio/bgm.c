@@ -38,27 +38,6 @@ const unsigned short ima_step_table[89] = {
 	15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767
 };
 
-// Rescales ADPCM code based on step
-static inline int ima9_rescale(int step, unsigned int code) {
-	int diff = step >> 3;
-	if (code & 1) {
-		diff += step >> 2;
-	}
-	if (code & 2) {
-		diff += step >> 1;
-	}
-	if (code & 4) {
-		diff += step;
-	}
-	if ((code & 7) == 7) {
-		diff += step >> 1;
-	}
-	if (code & 8) {
-		diff = -diff;
-	}
-	return diff;
-}
-
 // Decodes a mono ADPCM audio stream to STEREO output (L=R)
 // Output is interleaved stereo: L0 R0 L1 R1 ...
 // len = number of ADPCM nibbles to decode
@@ -70,6 +49,10 @@ short *oslDecodeADMono(OSL_ADGlobals *ad, short *dst, const unsigned char *src, 
 	unsigned char *streambuffer = NULL;
 	unsigned char *streambuffer_start = NULL;
 
+	if (len == 0) {
+		return dst;
+	}
+
 	// Allocate stream buffer if streaming
 	if (streaming) {
 		// len nibbles = len/2 bytes (round up)
@@ -79,7 +62,13 @@ short *oslDecodeADMono(OSL_ADGlobals *ad, short *dst, const unsigned char *src, 
 			return dst;
 		}
 		streambuffer_start = streambuffer;
-		VirtualFileRead(streambuffer, bytes_needed, 1, (VIRTUAL_FILE *)src);
+		int got = VirtualFileRead(streambuffer, bytes_needed, 1, (VIRTUAL_FILE *)src);
+		if (got < 0) {
+			got = 0;
+		}
+		if ((unsigned int)got < bytes_needed) {
+			len = (unsigned int)got << 1;
+		}
 	}
 
 	while (len > 0) {
@@ -168,8 +157,10 @@ int oslAudioCallback_AudioCallback_BGM(unsigned int i, void *buf, unsigned int l
 	unsigned int src_samples = length / upsample;
 
 	l = src_samples >> 1;  // compressed bytes to consume
-	if (l > osl_audioVoices[i].size)
-		l = osl_audioVoices[i].size;
+	if (l > (unsigned int)osl_audioVoices[i].size)
+		l = (unsigned int)osl_audioVoices[i].size;
+	if (l == 0)
+		return 0;
 
 	unsigned int nibbles = l << 1;  // actual mono samples to decode
 
@@ -178,10 +169,12 @@ int oslAudioCallback_AudioCallback_BGM(unsigned int i, void *buf, unsigned int l
 	short *out = (short *)buf;
 	short *decoded_end = oslDecodeADMono(ad, out, ad->data, nibbles, 1,
 	                                     osl_audioVoices[i].isStreamed);
+	unsigned int decoded = (unsigned int)(decoded_end - out) / 2;
+	unsigned int consumed = decoded >> 1;
 	if (upsample > 1) {
-		unsigned int decoded = (unsigned int)(decoded_end - out) / 2;
-		while (decoded > 0) {
-			unsigned int sample = --decoded;
+		unsigned int rem = decoded;
+		while (rem > 0) {
+			unsigned int sample = --rem;
 			short left = out[sample * 2];
 			short right = out[sample * 2 + 1];
 			unsigned int dest = sample * upsample * 2;
@@ -192,10 +185,10 @@ int oslAudioCallback_AudioCallback_BGM(unsigned int i, void *buf, unsigned int l
 		}
 	}
 
-	osl_audioVoices[i].size -= l;
+	osl_audioVoices[i].size -= (int)consumed;
 
 	// Signal end of stream (buffer already zeroed at start, no extra memset needed)
-	if (osl_audioVoices[i].size <= 0 && l) {
+	if (osl_audioVoices[i].size <= 0 || consumed < l) {
 		return 0;
 	}
 	return 1;

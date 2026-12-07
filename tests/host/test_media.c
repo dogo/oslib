@@ -326,6 +326,108 @@ static void at3BlockLargerThanBufferIsRejected(void) {
 	remove(path);
 }
 
+static void mp3ClearsOutputOnEofAndMpeg2Tail(void) {
+	// MPEG-2 layer III, 64 kbps, 22050 Hz, no padding: frame_size = 72000 * 64 / 22050 = 208
+	enum { MPEG2_FRAME_SIZE = 208 };
+	unsigned char mp3[MPEG2_FRAME_SIZE];
+	memset(mp3, 0, sizeof(mp3));
+	mp3[0] = 0xff;
+	mp3[1] = 0xf3; // MPEG-2 (version 2), layer III, no CRC
+	mp3[2] = 0x80; // bitrate index 8 (64 kbps in v2), samplerate index 0 (22050 Hz)
+	const char *path = "test_media_mpeg2.mp3";
+	writeFile(path, mp3, sizeof(mp3));
+
+	decodes = edramReleases = 0;
+	OSL_SOUND *s = oslLoadSoundFileMP3(path, OSL_FMT_STREAM);
+	CHECK(s != NULL);
+	if (s) {
+		osl_audioVoices[0].data = s->data;
+		s->playSound(s);
+		static short out[1152 * 2];
+		memset(out, 0x55, sizeof(out));
+		// Decode 1 MPEG-2 frame (576 samples) into a 1152-sample buffer: tail [576..1151] must be zeroed
+		CHECK_EQ(oslAudioCallback_AudioCallback_MP3(0, out, 1152), 1);
+		CHECK_EQ(decodes, 1);
+		for (int i = 576 * 2; i < 1152 * 2; i++) {
+			CHECK_EQ(out[i], 0);
+		}
+		// Next call hits EOF: entire output buffer must be zeroed
+		memset(out, 0x55, sizeof(out));
+		CHECK_EQ(oslAudioCallback_AudioCallback_MP3(0, out, 1152), 0);
+		for (int i = 0; i < 1152 * 2; i++) {
+			CHECK_EQ(out[i], 0);
+		}
+		s->deleteSound(s);
+		free(s);
+	}
+	remove(path);
+}
+
+static void at3StopsAtDataSizeAndRejectsHugeChunks(void) {
+	// Build a valid 2-block AT3 followed by a trailing LIST chunk of 2 * AT3_ALIGN bytes
+	enum { BLOCKS = 2, TRAIL = 2 * AT3_ALIGN };
+	static unsigned char at3[AT3_DATA_START + BLOCKS * AT3_ALIGN + TRAIL];
+	memset(at3, 0, sizeof(at3));
+	memcpy(at3, "RIFF", 4);
+	put32(at3 + 4, sizeof(at3) - 8);
+	memcpy(at3 + 8, "WAVEfmt ", 8);
+	put32(at3 + 16, 20);
+	put16(at3 + 20, 0x270); // ATRAC3
+	put16(at3 + 22, 2);
+	put32(at3 + 24, 44100);
+	put16(at3 + 32, AT3_ALIGN);
+	memcpy(at3 + 40, "data", 4);
+	put32(at3 + 44, BLOCKS * AT3_ALIGN);
+	memcpy(at3 + AT3_DATA_START + BLOCKS * AT3_ALIGN, "LIST", 4);
+	const char *path = "test_media_trail.at3";
+	writeFile(path, at3, sizeof(at3));
+
+	decodes = edramReleases = 0;
+	OSL_SOUND *s = oslLoadSoundFileAT3(path, OSL_FMT_STREAM);
+	CHECK(s != NULL);
+	if (s) {
+		osl_audioVoices[0].data = s->data;
+		s->playSound(s);
+		static short out[1024 * 2];
+		CHECK_EQ(oslAudioCallback_AudioCallback_AT3(0, out, 1024), 1);
+		CHECK_EQ(oslAudioCallback_AudioCallback_AT3(0, out, 1024), 1);
+		// 3rd call must hit end of data chunk (NOT read LIST) and zero output buffer
+		memset(out, 0x55, sizeof(out));
+		CHECK_EQ(oslAudioCallback_AudioCallback_AT3(0, out, 1024), 0);
+		CHECK_EQ(decodes, BLOCKS);
+		for (int i = 0; i < 1024 * 2; i++) {
+			CHECK_EQ(out[i], 0);
+		}
+		// After stop/replay, must decode the 2 blocks again
+		s->playSound(s);
+		CHECK_EQ(oslAudioCallback_AudioCallback_AT3(0, out, 1024), 1);
+		CHECK_EQ(oslAudioCallback_AudioCallback_AT3(0, out, 1024), 1);
+		CHECK_EQ(oslAudioCallback_AudioCallback_AT3(0, out, 1024), 0);
+		CHECK_EQ(decodes, BLOCKS * 2);
+		s->deleteSound(s);
+		free(s);
+	}
+	remove(path);
+
+	// Pre-data chunk with unsigned size > INT_MAX must be rejected cleanly (no negative seek)
+	static unsigned char huge[AT3_DATA_START + 8];
+	memset(huge, 0, sizeof(huge));
+	memcpy(huge, "RIFF", 4);
+	put32(huge + 4, sizeof(huge) - 8);
+	memcpy(huge + 8, "WAVEfmt ", 8);
+	put32(huge + 16, 20);
+	put16(huge + 20, 0x270);
+	put16(huge + 22, 2);
+	put32(huge + 24, 44100);
+	put16(huge + 32, AT3_ALIGN);
+	memcpy(huge + 40, "JUNK", 4);
+	put32(huge + 44, 0x80000000u);
+	const char *hugePath = "test_media_huge.at3";
+	writeFile(hugePath, huge, sizeof(huge));
+	CHECK(oslLoadSoundFileAT3(hugePath, OSL_FMT_STREAM) == NULL);
+	remove(hugePath);
+}
+
 int main(void) {
 	VirtualFileInit();
 	mp3SkipsTagSyncs();
@@ -336,5 +438,7 @@ int main(void) {
 	at3LifecycleStaysInsideItsInfo();
 	mp3WithoutSyncEnds();
 	at3BlockLargerThanBufferIsRejected();
+	mp3ClearsOutputOnEofAndMpeg2Tail();
+	at3StopsAtDataSizeAndRejectsHugeChunks();
 	return TEST_RESULT();
 }

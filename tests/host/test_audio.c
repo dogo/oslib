@@ -1457,6 +1457,89 @@ static void playHookCancelsStartup(void) {
 	cancelReplacement = NULL;
 }
 
+static void writeWavFile(const char *path, unsigned short fmt, unsigned short channels,
+                         unsigned int rate, unsigned short bits, unsigned int dataDecl,
+                         const unsigned char *pcm, size_t pcmLen,
+                         const char *extraTag, unsigned int extraSize) {
+	FILE *f = fopen(path, "wb");
+	if (!f) return;
+	unsigned char hdr[12] = { 'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E' };
+	fwrite(hdr, 1, sizeof(hdr), f);
+	if (extraTag) {
+		fwrite(extraTag, 1, 4, f);
+		unsigned char sz[4] = {
+			(unsigned char)(extraSize & 0xff), (unsigned char)((extraSize >> 8) & 0xff),
+			(unsigned char)((extraSize >> 16) & 0xff), (unsigned char)((extraSize >> 24) & 0xff)
+		};
+		fwrite(sz, 1, 4, f);
+	}
+	unsigned char fmtChunk[24] = {
+		'f', 'm', 't', ' ', 16, 0, 0, 0,
+		(unsigned char)(fmt & 0xff), (unsigned char)(fmt >> 8),
+		(unsigned char)(channels & 0xff), (unsigned char)(channels >> 8),
+		(unsigned char)(rate & 0xff), (unsigned char)((rate >> 8) & 0xff),
+		(unsigned char)((rate >> 16) & 0xff), (unsigned char)((rate >> 24) & 0xff),
+		0, 0, 0, 0, 2, 0,
+		(unsigned char)(bits & 0xff), (unsigned char)(bits >> 8)
+	};
+	fwrite(fmtChunk, 1, sizeof(fmtChunk), f);
+	unsigned char dataHdr[8] = {
+		'd', 'a', 't', 'a',
+		(unsigned char)(dataDecl & 0xff), (unsigned char)((dataDecl >> 8) & 0xff),
+		(unsigned char)((dataDecl >> 16) & 0xff), (unsigned char)((dataDecl >> 24) & 0xff)
+	};
+	fwrite(dataHdr, 1, sizeof(dataHdr), f);
+	if (pcm && pcmLen) fwrite(pcm, 1, pcmLen, f);
+	fclose(f);
+}
+
+static void wavCodecHardening(void) {
+	const char *path = "test_wav_harden.wav";
+	unsigned char pcm[16];
+	for (size_t i = 0; i < sizeof(pcm); i++) pcm[i] = (unsigned char)(i + 1);
+
+	// 1. bits_sample == 0 and non-byte-aligned 12-bit WAV must be rejected
+	writeWavFile(path, 1, 1, 44100, 0, 16, pcm, sizeof(pcm), NULL, 0);
+	CHECK(oslLoadSoundFileWAV(path, OSL_FMT_STREAM) == NULL);
+	writeWavFile(path, 1, 1, 44100, 12, 16, pcm, sizeof(pcm), NULL, 0);
+	CHECK(oslLoadSoundFileWAV(path, OSL_FMT_STREAM) == NULL);
+
+	// 2. Invalid channel count (0 or > 2) must be rejected
+	writeWavFile(path, 1, 0, 44100, 16, 16, pcm, sizeof(pcm), NULL, 0);
+	CHECK(oslLoadSoundFileWAV(path, 0) == NULL);
+	writeWavFile(path, 1, 3, 44100, 16, 16, pcm, sizeof(pcm), NULL, 0);
+	CHECK(oslLoadSoundFileWAV(path, 0) == NULL);
+
+	// 3. Unsigned chunk size > INT_MAX must not wrap negative in VirtualFileSeek
+	writeWavFile(path, 1, 1, 44100, 16, 16, pcm, sizeof(pcm), "JUNK", 0x80000000u);
+	CHECK(oslLoadSoundFileWAV(path, 0) == NULL);
+
+	// 4. Truncated RAM WAV (header claims 1000 bytes, only 8 present) must be rejected
+	writeWavFile(path, 1, 1, 44100, 16, 1000, pcm, 8, NULL, 0);
+	CHECK(oslLoadSoundFileWAV(path, 0) == NULL);
+
+	// 5. Truncated streamed WAV must decode present samples and zero-fill the rest cleanly
+	OSL_SOUND *s = oslLoadSoundFileWAV(path, OSL_FMT_STREAM);
+	CHECK(s != NULL);
+	if (s) {
+		osl_audioVoices[7].sound = s;
+		osl_audioVoices[7].dataplus = s->dataplus;
+		osl_audioVoices[7].divider = s->divider;
+		osl_audioVoices[7].mono = s->mono;
+		short out[64];
+		memset(out, 0x55, sizeof(out));
+		s->audioCallback(7, out, 64);
+		// Only 4 mono 16-bit samples (8 bytes) existed; tail samples must be 0, not uninitialized heap
+		for (int i = 4; i < 64; i++) {
+			CHECK_EQ(out[i], 0);
+		}
+		osl_audioVoices[7].sound = NULL;
+		osl_audioVoices[7].dataplus = NULL;
+		oslDeleteSound(s);
+	}
+	remove(path);
+}
+
 static void hung(int sig) {
 	(void)sig;
 	static const char msg[] = "test_audio: hung (alarm)\n";
@@ -1508,6 +1591,7 @@ int main(int argc, char **argv) {
 	if (!*only || !strcmp(only, "deinit")) deinitJoinsChannels();
 	if (!*only || !strcmp(only, "deinitcallback")) deinitFromCallback();
 	if (!*only || !strcmp(only, "playcancel")) playHookCancelsStartup();
+	if (!*only || !strcmp(only, "wavharden")) wavCodecHardening();
 
 	oslDeinitAudio();
 	CHECK_EQ(invalidJoins, 0);

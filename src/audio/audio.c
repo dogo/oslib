@@ -626,7 +626,14 @@ void oslDecodeWav(unsigned int i, void *buf, unsigned int length) {
 	unsigned short *data = (unsigned short *)buf, cur1, cur2;
 	WAVE_SRC *wav = (WAVE_SRC *)osl_audioVoices[i].dataplus;
 	unsigned char *streambuffer = NULL;
+	int channels = (osl_audioVoices[i].mono == 0) ? 2 : 1;
+	size_t outBytes = (size_t)length * (size_t)channels * sizeof(unsigned short);
 	int len;
+
+	if (!wav || (wav->fmt.bits_sample >> 3) <= 0) {
+		memset(buf, 0, outBytes);
+		return;
+	}
 
 	// Handle streamed audio
 	if (wav->stream) {
@@ -637,7 +644,6 @@ void oslDecodeWav(unsigned int i, void *buf, unsigned int length) {
 		// For resampling (samples > 1): divide by samples since we duplicate
 
 		int bytes_per_sample = wav->fmt.bits_sample >> 3;  // 2 for 16-bit
-		int channels = (osl_audioVoices[i].mono == 0) ? 2 : 1;
 
 		// How many source samples do we need?
 		int source_samples = length / samples;  // Account for resampling
@@ -645,14 +651,24 @@ void oslDecodeWav(unsigned int i, void *buf, unsigned int length) {
 		// Total bytes = source_samples * channels * bytes_per_sample
 		len = source_samples * channels * bytes_per_sample;
 
-		// Allocate buffer dynamically instead of using alloca
-		streambuffer = (unsigned char *)malloc(len);
-		if (streambuffer == NULL) {
-			return; // Handle allocation failure
-		}
+		int toRead = (wav->chunk_left < (size_t)len) ? (int)wav->chunk_left : len;
+		if (toRead > 0) {
+			// Allocate buffer dynamically instead of using alloca
+			streambuffer = (unsigned char *)malloc((size_t)toRead);
+			if (streambuffer == NULL) {
+				memset(buf, 0, outBytes);
+				return; // Handle allocation failure
+			}
 
-		VirtualFileRead(streambuffer, len, 1, wav->fp);
-		wav->streambuffer = streambuffer;
+			int got = VirtualFileRead(streambuffer, toRead, 1, wav->fp);
+			if (got < 0) {
+				got = 0;
+			}
+			if (got < toRead) {
+				wav->chunk_left = (size_t)got;
+			}
+			wav->streambuffer = streambuffer;
+		}
 	}
 
 	// Process audio samples
@@ -1150,6 +1166,7 @@ OSL_SOUND *oslLoadSoundFileWAV(const char *filename, int stream) {
 		free(s);
 		goto error; // Memory allocation failure
 	}
+	memset(wav, 0, sizeof(WAVE_SRC));
 
 	// Open the WAV file
 	if (open_wave_src(wav, filename) < 0) {
@@ -1202,7 +1219,13 @@ OSL_SOUND *oslLoadSoundFileWAV(const char *filename, int stream) {
 		}
 
 		// Read the WAV file data into memory
-		VirtualFileRead(wav->database, s->size, 1, wav->fp);
+		if (VirtualFileRead(wav->database, s->size, 1, wav->fp) != s->size) {
+			free(wav->database);
+			free(s);
+			close_wave_src(wav);
+			free(wav);
+			goto error;
+		}
 		wav->data = wav->database;
 		close_wave_src(wav); // Close the file as it is no longer needed
 	}
