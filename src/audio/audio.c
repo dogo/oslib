@@ -163,12 +163,16 @@ static int oslAudioChannelThread(SceSize args, void *argp) {
 		// Allocate double-buffer for audio processing
 		audio_sndbuf[channel] = (u32 *)calloc(1, buffer_size);
 
-		// A newly created channel cannot decode or finish before its caller publishes the callback.
+		// A newly created channel cannot decode before its caller publishes the callback,
+		// unless a stop or deinit cancels startup first.
 		for (;;) {
 			unsigned int flags = sceKernelCpuSuspendIntr();
 			int starting = audio_starting[channel];
+			int active = osl_audioActive[channel];
+			if (active <= 0)
+				audio_starting[channel] = 0;
 			sceKernelCpuResumeIntr(flags);
-			if (!starting)
+			if (!starting || active <= 0)
 				break;
 			sceKernelDelayThread(1000);
 		}
@@ -295,6 +299,7 @@ static int oslAudioChannelThread(SceSize args, void *argp) {
 
 static void oslAudioDeleteChannelLocked(int i) {
 	audio_pendingRestart[i] = NULL;
+	audio_starting[i] = 0;
 	if (osl_audioActive[i] > 0)
 		osl_audioActive[i] = -1;
 }
@@ -997,9 +1002,10 @@ void oslPlaySound(OSL_SOUND *s, int voice) {
 
 	oslAudioStartSound(s, voice);
 	flags = sceKernelCpuSuspendIntr();
-	if (osl_audioActive[voice] > 0)
+	if (osl_audioActive[voice] > 0 && osl_audioVoices[voice].sound == s)
 		AudioStatus[voice].callback = oslAudioCallback;
-	audio_starting[voice] = 0;
+	if (audio_starting[voice] && osl_audioVoices[voice].sound == s)
+		audio_starting[voice] = 0;
 	sceKernelCpuResumeIntr(flags);
 }
 

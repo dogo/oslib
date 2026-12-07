@@ -1382,6 +1382,81 @@ static void finishDuringPowerCallback(int action) {
 	}
 }
 
+static int cancelPlayCallbacks;
+static OSL_SOUND *cancelReplacement;
+
+static int countCancelCallback(unsigned int voice, void *buf, unsigned int length) {
+	(void)voice;
+	memset(buf, 0, length * 4);
+	cancelPlayCallbacks++;
+	return 0;
+}
+
+static void playCancelsWithStop(OSL_SOUND *s) {
+	oslStopSound(s);
+}
+
+static void playCancelsWithDelete(OSL_SOUND *s) {
+	oslDeleteSound(s);
+}
+
+static void playCancelsWithDeinit(OSL_SOUND *s) {
+	(void)s;
+	oslDeinitAudio();
+}
+
+static void playCancelsAndReplaces(OSL_SOUND *s) {
+	oslStopSound(s);
+	oslPlaySound(cancelReplacement, 0);
+}
+
+// A playSound hook that stops, deletes, deinitializes, or replaces the channel must not deadlock
+// waiting for audio_starting to clear.
+static void playHookCancelsStartup(void) {
+	cancelPlayCallbacks = 0;
+
+	OSL_SOUND *s = calloc(1, sizeof(*s));
+	s->audioCallback = countCancelCallback;
+	s->playSound = playCancelsWithStop;
+	s->stopSound = s->deleteSound = nop;
+	oslPlaySound(s, 0);
+	CHECK_EQ(osl_audioActive[0], 0);
+	CHECK_EQ(oslGetSoundChannel(s), -1);
+	CHECK_EQ(cancelPlayCallbacks, 0);
+	oslDeleteSound(s);
+
+	s = calloc(1, sizeof(*s));
+	s->audioCallback = countCancelCallback;
+	s->playSound = playCancelsWithDelete;
+	s->stopSound = s->deleteSound = nop;
+	oslPlaySound(s, 0);
+	CHECK_EQ(osl_audioActive[0], 0);
+	CHECK_EQ(cancelPlayCallbacks, 0);
+
+	s = calloc(1, sizeof(*s));
+	s->audioCallback = countCancelCallback;
+	s->playSound = playCancelsWithDeinit;
+	s->stopSound = s->deleteSound = nop;
+	oslPlaySound(s, 0);
+	CHECK_EQ(osl_audioActive[0], 0);
+	CHECK_EQ(cancelPlayCallbacks, 0);
+	oslDeleteSound(s);
+	oslInitAudio();
+
+	cancelReplacement = countingSound(0, 0);
+	s = calloc(1, sizeof(*s));
+	s->audioCallback = countCancelCallback;
+	s->playSound = playCancelsAndReplaces;
+	s->stopSound = s->deleteSound = nop;
+	oslPlaySound(s, 0);
+	CHECK(waitEnd(0));
+	CHECK_EQ(played[0], 3);
+	CHECK_EQ(cancelPlayCallbacks, 0);
+	oslDeleteSound(s);
+	oslDeleteSound(cancelReplacement);
+	cancelReplacement = NULL;
+}
+
 static void hung(int sig) {
 	(void)sig;
 	static const char msg[] = "test_audio: hung (alarm)\n";
@@ -1432,6 +1507,7 @@ int main(int argc, char **argv) {
 	if (!*only || !strcmp(only, "deinitpower")) finishDuringPowerCallback(DEINIT_PLAYING);
 	if (!*only || !strcmp(only, "deinit")) deinitJoinsChannels();
 	if (!*only || !strcmp(only, "deinitcallback")) deinitFromCallback();
+	if (!*only || !strcmp(only, "playcancel")) playHookCancelsStartup();
 
 	oslDeinitAudio();
 	CHECK_EQ(invalidJoins, 0);
