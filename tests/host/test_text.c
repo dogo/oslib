@@ -1,5 +1,6 @@
 #include "oslib.h"
 #include "test.h"
+#include <stdint.h>
 
 const u8 osl_pixelWidth[6] = { 16, 16, 16, 32, 4, 8 };
 OSL_IMAGE *osl_curBuf = NULL;
@@ -17,6 +18,17 @@ static OSL_FAST_VERTEX_COLOR32 vertexScratch[2];
 static char intraPrintLog[512];
 static int intraPrintCalls = 0;
 static int intraMeasureCalls = 0;
+
+static int intraLoadCalls;
+static int intraLiveCount;
+static int intraUnloadCalls;
+static uintptr_t lastUnloadedFont;
+static unsigned short nextIntraHeight;
+static int intraStyleCalls;
+static intraFont *lastStyledFont;
+static int intraColumnCalls;
+static float lastColumnY;
+static const char *lastColumnText;
 
 static void resetDrawLog(void) {
 	drawnCount = 0;
@@ -118,19 +130,37 @@ void intraFontShutdown(void) {
 }
 
 intraFont *intraFontLoad(const char *filename, unsigned int options) {
-	(void)filename; (void)options; return NULL;
+	intraLoadCalls++;
+	CHECK(filename != NULL);
+	if (!nextIntraHeight) {
+		return NULL;
+	}
+	intraFont *font = calloc(1, sizeof(*font));
+	if (font) {
+		font->texYSize = nextIntraHeight;
+		font->options = options;
+		intraLiveCount++;
+	}
+	return font;
 }
 
 void intraFontUnload(intraFont *font) {
-	(void)font;
+	CHECK(font != NULL);
+	lastUnloadedFont = (uintptr_t)font;
+	intraUnloadCalls++;
+	intraLiveCount--;
+	free(font);
 }
 
 void intraFontSetStyle(intraFont *font, float size, unsigned int color, unsigned int shadowColor, float angle, unsigned int options) {
-	(void)font; (void)size; (void)color; (void)shadowColor; (void)angle; (void)options;
+	CHECK(font != NULL);
+	intraStyleCalls++;
+	lastStyledFont = font;
+	(void)size; (void)color; (void)shadowColor; (void)angle; (void)options;
 }
 
 void intraFontSetAltFont(intraFont *font, intraFont *alt) {
-	(void)font; (void)alt;
+	font->altFont = alt;
 }
 
 float intraFontPrint(intraFont *font, float x, float y, const char *text) {
@@ -145,8 +175,12 @@ float intraFontPrint(intraFont *font, float x, float y, const char *text) {
 }
 
 float intraFontPrintColumn(intraFont *font, float x, float y, float width, const char *text) {
-	(void)font; (void)x; (void)y; (void)width; (void)text;
-	return 0.0f;
+	CHECK(font != NULL);
+	(void)width;
+	intraColumnCalls++;
+	lastColumnY = y;
+	lastColumnText = text;
+	return x + 10.0f;
 }
 
 float intraFontMeasureText(intraFont *font, const char *text) {
@@ -350,6 +384,114 @@ static void consolePrintScrollsBuffer(void) {
 	freeTestFont(&font);
 }
 
+static void intraFontRejectsNullInputs(void) {
+	OSL_FONT missing = { .fontType = OSL_FONT_INTRA };
+	OSL_FONT oft = { .fontType = OSL_FONT_OFT };
+	intraFont fakeIntra = { 0 };
+	OSL_FONT valid = { .fontType = OSL_FONT_INTRA, .intra = &fakeIntra };
+	int loadCalls = intraLoadCalls;
+	int styleCalls = intraStyleCalls;
+	int columnCalls = intraColumnCalls;
+
+	CHECK(oslLoadIntraFontFile(NULL, 0) == NULL);
+	oslLoadAltIntraFontFile(NULL, "alt.pgf");
+	oslLoadAltIntraFontFile(&oft, "alt.pgf");
+	oslLoadAltIntraFontFile(&missing, "alt.pgf");
+	oslLoadAltIntraFontFile(&valid, NULL);
+	CHECK_EQ(intraLoadCalls, loadCalls);
+
+	oslIntraFontSetStyle(NULL, 1, 0, 0, 0, 0);
+	oslIntraFontSetStyle(&missing, 1, 0, 0, 0, 0);
+	CHECK_EQ(intraStyleCalls, styleCalls);
+
+	CHECK(oslIntraFontPrintColumn(NULL, 0, 0, 20, "A") == 0.0f);
+	CHECK(oslIntraFontPrintColumn(&missing, 0, 0, 20, "A") == 0.0f);
+	CHECK(oslIntraFontPrintColumn(&valid, 0, 0, 20, NULL) == 0.0f);
+
+	resetDrawLog();
+	oslSetFont(&missing);
+	oslDrawChar(0, 0, 'A');
+	oslDrawString(0, 0, "A");
+	oslDrawStringLimited(0, 0, 20, "A");
+	CHECK_EQ(oslGetStringWidth("A"), 0);
+	oslSetFont(&valid);
+	oslDrawString(0, 0, NULL);
+	oslDrawStringLimited(0, 0, 20, NULL);
+	CHECK_EQ(oslGetStringWidth(NULL), 0);
+	oslSetFont(NULL);
+	CHECK_EQ(intraPrintCalls, 0);
+	CHECK_EQ(intraMeasureCalls, 0);
+	CHECK_EQ(intraColumnCalls, columnCalls);
+
+	oslDeleteFont(NULL);
+	int unloadCalls = intraUnloadCalls;
+	for (int withWidths = 0; withWidths <= 1; withWidths++) {
+		OSL_FONT *font = malloc(sizeof(*font));
+		*font = missing;
+		if (withWidths) {
+			font->charWidths = malloc(256);
+		}
+		oslDeleteFont(font);
+	}
+	CHECK_EQ(intraUnloadCalls, unloadCalls);
+}
+
+static void intraFontReplacesAlternate(void) {
+	const unsigned int encoding = 0xFF;
+	nextIntraHeight = 8;
+	OSL_FONT *font = oslLoadIntraFontFile("main.pgf", INTRAFONT_CACHE_ALL | encoding);
+	CHECK(font != NULL);
+	if (!font) {
+		return;
+	}
+	CHECK_EQ(intraLiveCount, 1);
+	CHECK(font->charWidths != NULL);
+
+	nextIntraHeight = 12;
+	oslLoadAltIntraFontFile(font, "first.pgf");
+	CHECK(font->intra->altFont != NULL);
+	if (!font->intra->altFont) {
+		oslDeleteFont(font);
+		return;
+	}
+	CHECK_EQ(font->intra->altFont->options, encoding);
+	CHECK_EQ(font->charHeight, 12);
+	uintptr_t firstAlt = (uintptr_t)font->intra->altFont;
+
+	int unloadCalls = intraUnloadCalls;
+	nextIntraHeight = 16;
+	oslLoadAltIntraFontFile(font, "second.pgf");
+	intraFont *secondAlt = font->intra->altFont;
+	CHECK(secondAlt != NULL);
+	CHECK((uintptr_t)secondAlt != firstAlt);
+	CHECK_EQ(intraUnloadCalls, unloadCalls + 1);
+	CHECK(lastUnloadedFont == firstAlt);
+	CHECK_EQ(intraLiveCount, 2);
+	CHECK_EQ(font->charHeight, 16);
+
+	nextIntraHeight = 0;
+	oslLoadAltIntraFontFile(font, "missing.pgf");
+	CHECK(font->intra->altFont == secondAlt);
+	CHECK_EQ(intraUnloadCalls, unloadCalls + 1);
+	CHECK_EQ(font->charHeight, 16);
+
+	const char *text = "A";
+	int columnCalls = intraColumnCalls;
+	CHECK(oslIntraFontPrintColumn(font, 2, 3, 20, text) == 12.0f);
+	CHECK_EQ(intraColumnCalls, columnCalls + 1);
+	CHECK(lastColumnY == 12.0f);
+	CHECK(lastColumnText == text);
+
+	int styleCalls = intraStyleCalls;
+	oslIntraFontSetStyle(font, 2, 0, 0, 0, 0);
+	CHECK_EQ(intraStyleCalls, styleCalls + 2);
+	CHECK(lastStyledFont == secondAlt);
+
+	oslDeleteFont(font);
+	CHECK_EQ(intraUnloadCalls, unloadCalls + 3);
+	CHECK_EQ(intraLiveCount, 0);
+}
+
 int main(int argc, char **argv) {
 	const char *only = (argc > 1) ? argv[1] : NULL;
 	if (!only || !strcmp(only, "words"))
@@ -358,5 +500,9 @@ int main(int argc, char **argv) {
 		textBoxHandlesHighBitChars();
 	if (!only || !strcmp(only, "scroll"))
 		consolePrintScrollsBuffer();
+	if (!only || !strcmp(only, "alternate"))
+		intraFontReplacesAlternate();
+	if (!only || !strcmp(only, "intrafont"))
+		intraFontRejectsNullInputs();
 	return TEST_RESULT();
 }

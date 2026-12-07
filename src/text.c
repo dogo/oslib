@@ -440,6 +440,10 @@ int updateIntraFontCharWidth(OSL_FONT *font, intraFont *intra) {
 }
 
 OSL_FONT *oslLoadIntraFontFile(const char *filename, unsigned int options) {
+	if (filename == NULL) {
+		return NULL;
+	}
+
 	// Allocate memory for the OSL_FONT structure
 	OSL_FONT *font = (OSL_FONT *)malloc(sizeof(OSL_FONT));
 	if (font == NULL) {
@@ -478,8 +482,7 @@ OSL_FONT *oslLoadIntraFontFile(const char *filename, unsigned int options) {
 }
 
 void oslLoadAltIntraFontFile(OSL_FONT *font, const char *filename) {
-	// Check if the font is valid and of type OSL_FONT_INTRA
-	if (font == NULL || font->fontType != OSL_FONT_INTRA) {
+	if (font == NULL || font->fontType != OSL_FONT_INTRA || font->intra == NULL || filename == NULL) {
 		return;
 	}
 
@@ -499,7 +502,10 @@ void oslLoadAltIntraFontFile(OSL_FONT *font, const char *filename) {
 		font->charHeight = alt->texYSize;
 	}
 
-	// Set the alternate font for the primary intraFont
+	if (font->intra->altFont != NULL) {
+		intraFontUnload(font->intra->altFont);
+		font->intra->altFont = NULL;
+	}
 	intraFontSetAltFont(font->intra, alt);
 }
 
@@ -612,14 +618,14 @@ void oslDeleteFont(OSL_FONT *f) {
 	}
 
 	if (f->fontType == OSL_FONT_INTRA) {
-		// Unload the alternate intraFont if it exists
-		if (f->intra->altFont) {
-			intraFontUnload(f->intra->altFont);
-			f->intra->altFont = NULL;
+		if (f->intra != NULL) {
+			if (f->intra->altFont != NULL) {
+				intraFontUnload(f->intra->altFont);
+				f->intra->altFont = NULL;
+			}
+			intraFontUnload(f->intra);
 		}
-		// Unload the primary intraFont
-		intraFontUnload(f->intra);
-		f->intra = NULL;
+		free(f->charWidths);
 	} else if (f->fontType == OSL_FONT_OFT) {
 		// Delete associated image and free allocated memory for charPositions and charWidths
 		oslDeleteImage(f->img);
@@ -732,7 +738,7 @@ void oslDrawChar(int x, int y, unsigned char c) {
 		oslDrawTextTile(OSL_TEXT_CHARPOSXY(osl_curFont, c), x, y, osl_curFont->charWidths[c], osl_curFont->charHeight);
 	}
 	// Handle OSL_FONT_INTRA font type
-	else if (osl_curFont->fontType == OSL_FONT_INTRA) {
+	else if (osl_curFont->fontType == OSL_FONT_INTRA && osl_curFont->intra != NULL) {
 		char temp[2];
 		snprintf(temp, sizeof(temp), "%c", c);
 		y += (int)((float)osl_curFont->charHeight / 2.0) + 1;
@@ -741,8 +747,7 @@ void oslDrawChar(int x, int y, unsigned char c) {
 }
 
 void oslDrawString(int x, int y, const char *str) {
-	// Check if the current font is valid
-	if (!osl_curFont) {
+	if (!osl_curFont || !str) {
 		return;
 	}
 
@@ -758,15 +763,14 @@ void oslDrawString(int x, int y, const char *str) {
 		}
 	}
 	// Handle OSL_FONT_INTRA font type
-	else if (osl_curFont->fontType == OSL_FONT_INTRA) {
+	else if (osl_curFont->fontType == OSL_FONT_INTRA && osl_curFont->intra != NULL) {
 		y += (int)((float)osl_curFont->charHeight / 2.0) + 1;
 		intraFontPrint(osl_curFont->intra, x, y, str);
 	}
 }
 
 void oslDrawStringLimited(int x, int y, int width, const char *str) {
-	// Check if the current font is valid
-	if (!osl_curFont) {
+	if (!osl_curFont || !str) {
 		return;
 	}
 
@@ -1006,8 +1010,7 @@ void oslSetBkColor(OSL_COLOR color) {
 }
 
 int oslGetStringWidth(const char *str) {
-	// Return 0 if the current font is not set
-	if (osl_curFont == NULL) {
+	if (osl_curFont == NULL || str == NULL) {
 		return 0;
 	}
 
@@ -1020,7 +1023,7 @@ int oslGetStringWidth(const char *str) {
 			unsigned char c = (unsigned char)*str++;
 			width += osl_curFont->charWidths[c];
 		}
-	} else if (osl_curFont->fontType == OSL_FONT_INTRA) {
+	} else if (osl_curFont->fontType == OSL_FONT_INTRA && osl_curFont->intra != NULL) {
 		// Use intraFontMeasureText to calculate string width
 		width = (int)intraFontMeasureText(osl_curFont->intra, str);
 	}
@@ -1112,7 +1115,7 @@ void oslIntraFontShutdown() {
 }
 
 void oslIntraFontSetStyle(OSL_FONT *font, float size, unsigned int color, unsigned int shadowColor, float angle, unsigned int options) {
-	if (font->intra) {
+	if (font != NULL && font->intra != NULL) {
 		// Set the style for the main intraFont
 		intraFontSetStyle(font->intra, size, color, shadowColor, angle, options);
 
@@ -1127,7 +1130,7 @@ void oslIntraFontSetStyle(OSL_FONT *font, float size, unsigned int color, unsign
 }
 
 float oslIntraFontPrintColumn(OSL_FONT *font, float x, float y, float width, const char *text) {
-	if (font->intra) {
+	if (font != NULL && font->intra != NULL && text != NULL) {
 		// Adjust vertical position based on font height
 		y += (float)font->charHeight / 2.0f + 1.0f;
 
