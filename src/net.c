@@ -29,23 +29,50 @@
 
 static int networkIsActive = 0;                 // <-- STAS: network initialization flag
 
+static const int netModules[6] = {
+	PSP_NET_MODULE_COMMON,
+	PSP_NET_MODULE_INET,
+	PSP_NET_MODULE_PARSEURI,
+	PSP_NET_MODULE_PARSEHTTP,
+	PSP_NET_MODULE_HTTP,
+	PSP_NET_MODULE_SSL
+};
+
+static void oslCopyNetField(char *dst, size_t dstSize, const char *src, size_t srcSize) {
+	if (!dst || dstSize == 0)
+		return;
+	if (!src || srcSize == 0) {
+		dst[0] = '\0';
+		return;
+	}
+	size_t maxLen = dstSize - 1;
+	if (srcSize < maxLen)
+		maxLen = srcSize;
+	size_t len = 0;
+	while (len < maxLen && src[len] != '\0') {
+		len++;
+	}
+	memcpy(dst, src, len);
+	dst[len] = '\0';
+}
+
 int oslLoadNetModules() {
-	sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
-	sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
-	sceUtilityLoadNetModule(PSP_NET_MODULE_PARSEURI);
-	sceUtilityLoadNetModule(PSP_NET_MODULE_PARSEHTTP);
-	sceUtilityLoadNetModule(PSP_NET_MODULE_HTTP);
-	sceUtilityLoadNetModule(PSP_NET_MODULE_SSL);
+	for (int i = 0; i < 6; i++) {
+		int res = sceUtilityLoadNetModule(netModules[i]);
+		if (res < 0) {
+			for (int j = i - 1; j >= 0; j--) {
+				sceUtilityUnloadNetModule(netModules[j]);
+			}
+			return res;
+		}
+	}
 	return 0;
 }
 
 int oslUnloadNetModules() {
-	sceUtilityUnloadNetModule(PSP_NET_MODULE_SSL);
-	sceUtilityUnloadNetModule(PSP_NET_MODULE_HTTP);
-	sceUtilityUnloadNetModule(PSP_NET_MODULE_PARSEHTTP);
-	sceUtilityUnloadNetModule(PSP_NET_MODULE_PARSEURI);
-	sceUtilityUnloadNetModule(PSP_NET_MODULE_INET);
-	sceUtilityUnloadNetModule(PSP_NET_MODULE_COMMON);
+	for (int i = 5; i >= 0; i--) {
+		sceUtilityUnloadNetModule(netModules[i]);
+	}
 	return 0;
 }
 
@@ -66,18 +93,28 @@ int oslIsWlanConnected() {
 }
 
 int oslGetNetConfigs(struct oslNetConfig *result) {
+	if (!result)
+		return 0;
+
 	int index = 0;
 	netData name, ip;
 
-	for (index = 1; index < OSL_MAX_NET_CONFIGS; index++) {
+	for (index = 1; index <= OSL_MAX_NET_CONFIGS; index++) {
 		if (sceUtilityCheckNetParam(index))
 			break;
 
-		sceUtilityGetNetParam(index, PSP_NETPARAM_NAME, &name);
-		sceUtilityGetNetParam(index, PSP_NETPARAM_IP, &ip);
+		memset(&name, 0, sizeof(name));
+		memset(&ip, 0, sizeof(ip));
 
-		strcpy(result[index - 1].name, name.asString);
-		strcpy(result[index - 1].IP, ip.asString);
+		if (sceUtilityGetNetParam(index, PSP_NETPARAM_NAME, &name) == 0)
+			oslCopyNetField(result[index - 1].name, sizeof(result[index - 1].name), name.asString, sizeof(name.asString));
+		else
+			result[index - 1].name[0] = '\0';
+
+		if (sceUtilityGetNetParam(index, PSP_NETPARAM_IP, &ip) == 0)
+			oslCopyNetField(result[index - 1].IP, sizeof(result[index - 1].IP), ip.asString, sizeof(ip.asString));
+		else
+			result[index - 1].IP[0] = '\0';
 	}
 	return index - 1;
 }
@@ -117,10 +154,17 @@ int oslIsNetActive() {
 int oslNetInit() {
 	int res;
 
-	oslLoadNetModules();
-	res = sceNetInit(128 * 1024, 42, 4 * 1024, 42, 4 * 1024);
-	if (res < 0)
+	if (networkIsActive)
+		return 0;
+
+	if (oslLoadNetModules() < 0)
 		return OSL_NET_ERROR_NET;
+
+	res = sceNetInit(128 * 1024, 42, 4 * 1024, 42, 4 * 1024);
+	if (res < 0) {
+		oslUnloadNetModules();
+		return OSL_NET_ERROR_NET;
+	}
 
 	res = sceNetInetInit();
 	if (res < 0) {
@@ -174,17 +218,24 @@ int oslNetInit() {
 }
 
 int oslNetTerm() {
+	if (!networkIsActive)
+		return 0;
 	return oslNetTermEx(0);                 // <-- STAS: full deinitialization
 }
 
 int oslGetIPaddress(char *IPaddress) {
+	if (!IPaddress)
+		return OSL_ERR_APCTL_GETINFO;
+
 	union SceNetApctlInfo apctlInfo;
-	strcpy(IPaddress, "");
+	memset(&apctlInfo, 0, sizeof(apctlInfo));
+	IPaddress[0] = '\0';
 
 	if (sceNetApctlGetInfo(PSP_NET_APCTL_INFO_IP, &apctlInfo)) {
 		return OSL_ERR_APCTL_GETINFO;
 	}
 
+	apctlInfo.ip[sizeof(apctlInfo.ip) - 1] = '\0';
 	strcpy(IPaddress, apctlInfo.ip);
 	return 0;
 }
@@ -192,6 +243,7 @@ int oslGetIPaddress(char *IPaddress) {
 int oslConnectToAP(int config, int timeout,
                    int (*apctlCallback)(int state)) {
 	int err = 0;
+	int connected = 0;
 	int stateLast = -1;
 
 	if (!oslIsWlanPowerOn()) {
@@ -231,16 +283,24 @@ int oslConnectToAP(int config, int timeout,
 			stateLast = state;
 			if (apctlCallback != NULL) {
 				if ((*apctlCallback)(state)) {
+					oslDisconnectFromAP();
 					err = OSL_USER_ABORTED;
 					break;
 				}
 			}
 		}
 
-		if (state == PSP_NET_APCTL_STATE_GOT_IP)
+		if (state == PSP_NET_APCTL_STATE_GOT_IP) {
+			connected = 1;
 			break; // connected with static IP
+		}
 
 		sceKernelDelayThread(50 * 1000);
+	}
+
+	if (!connected && err == 0) {
+		oslDisconnectFromAP();
+		err = OSL_USER_ABORTED;
 	}
 
 	return err;
@@ -262,12 +322,25 @@ int oslGetAPState() {
 // The following functions are copied from PGE LUA source code:
 // http://svn.luaplayer.org/pge/pgeNet.c
 int oslResolveAddress(char *address, char *resolvedIP) {
-	struct hostent *host;
-
-	if (!(host = gethostbyname(address)))
+	if (!address || !resolvedIP)
 		return OSL_ERR_RESOLVER_RESOLVING;
 
-	sprintf(resolvedIP, inet_ntoa(*((struct in_addr *)host->h_addr)));
+	struct hostent *host = gethostbyname(address);
+	if (!host || !host->h_addr_list || host->h_length != (int)sizeof(struct in_addr))
+		return OSL_ERR_RESOLVER_RESOLVING;
+
+	char *addrPtr = NULL;
+	memcpy(&addrPtr, (const void *)(uintptr_t)host->h_addr_list, sizeof(addrPtr));
+	if (!addrPtr)
+		return OSL_ERR_RESOLVER_RESOLVING;
+
+	struct in_addr addr;
+	memcpy(&addr, (const void *)(uintptr_t)addrPtr, sizeof(addr));
+	const char *ip = inet_ntoa(addr);
+	if (!ip)
+		return OSL_ERR_RESOLVER_RESOLVING;
+
+	strcpy(resolvedIP, ip);
 	return 0;
 }
 
@@ -286,6 +359,9 @@ static int oslNetRecoverBackup(const char *filepath, const char *bakpath) {
 }
 
 int oslNetGetFile(const char *url, const char *filepath) {
+	if (!url || !filepath)
+		return OSL_ERR_HTTP_GENERIC;
+
 	int template, connection = -1, request = -1, ret, status;
 	int result = OSL_ERR_HTTP_GENERIC, opened = 0;
 	SceUID fd = -1;
@@ -374,6 +450,11 @@ int oslNetPostForm(const char *url, char *data, char *response, unsigned int res
 	if (response != NULL && responsesize > 0)
 		response[0] = '\0';
 
+	if (!url)
+		return OSL_ERR_HTTP_CONNECT;
+
+	size_t dataLen = data ? strlen(data) : 0;
+
 	/*										//<-- STAS: HTTP library was already initialized (see oslNetInit()) !
 	        ret = sceHttpInit(20000);
 	        if(ret < 0)
@@ -412,7 +493,7 @@ int oslNetPostForm(const char *url, char *data, char *response, unsigned int res
 	}
 
 	sceHttpEnableKeepAlive(connection);
-	request = sceHttpCreateRequestWithURL(connection, PSP_HTTP_METHOD_POST, (char *)url, strlen(data));
+	request = sceHttpCreateRequestWithURL(connection, PSP_HTTP_METHOD_POST, (char *)url, dataLen);
 	if (request < 0) {
 		sceHttpDeleteConnection(connection);
 		sceHttpDeleteTemplate(template);
@@ -421,7 +502,7 @@ int oslNetPostForm(const char *url, char *data, char *response, unsigned int res
 
 	sceHttpAddExtraHeader(request, "Content-Type", "application/x-www-form-urlencoded", 0);
 
-	ret = sceHttpSendRequest(request, data, strlen(data));
+	ret = sceHttpSendRequest(request, data, (unsigned int)dataLen);
 	if (ret < 0) {
 		sceHttpDeleteRequest(request);
 		sceHttpDeleteConnection(connection);
@@ -488,7 +569,7 @@ int oslNetSocketAccept(int socket) {
 
 	struct sockaddr_in client;
 
-	socklen_t size;
+	socklen_t size = sizeof(client);
 
 	sock = accept(socket, (struct sockaddr *)&client, &size);
 
@@ -501,13 +582,14 @@ int oslNetSocketAccept(int socket) {
 int oslNetSocketBind(int socket, unsigned short port) {
 	struct sockaddr_in addr;
 
+	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
 	addr.sin_port = htons(port);
 	addr.sin_addr.s_addr = htonl(INADDR_ANY);
 
 	int error;
 
-	error = bind(socket, (struct sockaddr *)&addr, sizeof(struct sockaddr));
+	error = bind(socket, (struct sockaddr *)&addr, sizeof(addr));
 
 	if (error < 0)
 		return 0;
@@ -527,12 +609,16 @@ int oslNetSocketListen(int socket, unsigned int maxconn) {
 }
 
 int oslNetSocketConnect(int socket, char *ip, unsigned short port) {
+	if (!ip)
+		return 0;
+
 	struct sockaddr_in addr;
 
+	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
 	addr.sin_port = htons(port);
-	inet_aton(ip, &(addr.sin_addr));
-	memset(&(addr.sin_zero), '\0', 8);
+	if (inet_aton(ip, &(addr.sin_addr)) == 0)
+		return 0;
 
 	if (connect(socket, (struct sockaddr *)&addr, sizeof(addr)) < 0)
 		return 0;
@@ -557,18 +643,26 @@ void oslNetSocketClose(int socket) {
 }
 
 void oslNetSocketSetClear(fd_set *set) {
+	if (!set)
+		return;
 	FD_ZERO(set);
 }
 
 void oslNetSocketSetAdd(int socket, fd_set *set) {
+	if (!set || socket < 0 || socket >= FD_SETSIZE)
+		return;
 	FD_SET(socket, set);
 }
 
 void oslNetSocketSetRemove(int socket, fd_set *set) {
+	if (!set || socket < 0 || socket >= FD_SETSIZE)
+		return;
 	FD_CLR(socket, set);
 }
 
 int oslNetSocketSetIsMember(int socket, fd_set *set) {
+	if (!set || socket < 0 || socket >= FD_SETSIZE)
+		return 0;
 	if (FD_ISSET(socket, set))
 		return 1;
 
@@ -576,6 +670,9 @@ int oslNetSocketSetIsMember(int socket, fd_set *set) {
 }
 
 int oslNetSocketSetSelect(unsigned int maxsockets, fd_set *set) {
+	if (!set || maxsockets > (unsigned int)INT_MAX)
+		return -1;
+
 	// TODO: Add argument manipulation of timeout etc.
 	int numsockets;
 	struct timeval tv;
@@ -583,7 +680,7 @@ int oslNetSocketSetSelect(unsigned int maxsockets, fd_set *set) {
 	tv.tv_sec = 0;
 	tv.tv_usec = 1000;
 
-	numsockets = select(maxsockets, set, NULL, NULL, &tv);
+	numsockets = select((int)maxsockets, set, NULL, NULL, &tv);
 
 	if (numsockets < 0)
 		return -1;

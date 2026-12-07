@@ -3,6 +3,8 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <psphttp.h>
 #include <pspnet.h>
@@ -23,13 +25,26 @@ void oslHandleLoadNoFailError(const char *filename) {
 	(void)filename;
 }
 
-// Network bring-up: never reached by the HTTP calls under test
+static int failNetInit = 0;
+static int failNetModAt = -1;
+static int netModulesLoaded = 0;
+static int netModuleStack[16];
+static int badNetUnload = 0;
+static int netTermCalls = 0;
+static int apctlDisconnectCalls = 0;
+static int apctlStateScript = PSP_NET_APCTL_STATE_GOT_IP;
+static int netConfigCount = 0;
+static int failConfigIpAt = -1;
+static int unterminatedConfigNameAt = -1;
+
+// Network bring-up stubs
 int sceNetInit(int poolsize, int calloutprio, int calloutstack, int netintrprio, int netintrstack) {
 	(void)poolsize; (void)calloutprio; (void)calloutstack; (void)netintrprio; (void)netintrstack;
-	return 0;
+	return failNetInit ? -1 : 0;
 }
 
 int sceNetTerm(void) {
+	netTermCalls++;
 	return 0;
 }
 
@@ -70,11 +85,12 @@ int sceNetApctlConnect(int connIndex) {
 }
 
 int sceNetApctlDisconnect(void) {
+	apctlDisconnectCalls++;
 	return 0;
 }
 
 int sceNetApctlGetState(int *pState) {
-	*pState = PSP_NET_APCTL_STATE_GOT_IP; return 0;
+	*pState = apctlStateScript; return 0;
 }
 
 int sceNetApctlGetInfo(int code, union SceNetApctlInfo *pInfo) {
@@ -82,19 +98,44 @@ int sceNetApctlGetInfo(int code, union SceNetApctlInfo *pInfo) {
 }
 
 int sceUtilityCheckNetParam(int id) {
-	(void)id; return -1;
+	return (id >= 1 && id <= netConfigCount) ? 0 : -1;
 }
 
 int sceUtilityGetNetParam(int conf, int param, netData *data) {
-	(void)conf; (void)param; data->asUint = 0; return -1;
+	if (param == PSP_NETPARAM_IP && conf == failConfigIpAt) {
+		return -1; // Leave data untouched to catch uninitialized reads
+	}
+	if (param == PSP_NETPARAM_NAME && conf == unterminatedConfigNameAt) {
+		memset(data->asString, 'N', sizeof(data->asString));
+		return 0;
+	}
+	if (param == PSP_NETPARAM_NAME) {
+		snprintf(data->asString, sizeof(data->asString), "cfg%d", conf);
+		return 0;
+	}
+	if (param == PSP_NETPARAM_IP) {
+		snprintf(data->asString, sizeof(data->asString), "10.0.0.%d", conf);
+		return 0;
+	}
+	return -1;
 }
 
 int sceUtilityLoadNetModule(int module) {
-	(void)module; return 0;
+	if (failNetModAt >= 0 && netModulesLoaded == failNetModAt) {
+		return -1;
+	}
+	if (netModulesLoaded < 16)
+		netModuleStack[netModulesLoaded++] = module;
+	return 0;
 }
 
 int sceUtilityUnloadNetModule(int module) {
-	(void)module; return 0;
+	if (netModulesLoaded <= 0 || netModuleStack[netModulesLoaded - 1] != module) {
+		badNetUnload++;
+		return -1;
+	}
+	netModulesLoaded--;
+	return 0;
 }
 
 int sceWlanDevIsPowerOn(void) {
@@ -424,6 +465,164 @@ static void derivedPathOverflowIsRejected(void) {
 	CHECK_EQ(live, 0);
 }
 
+static int abortCallback(int state) {
+	(void)state;
+	return 1;
+}
+
+static void testNetConfigs(void) {
+	struct oslNetConfig configs[OSL_MAX_NET_CONFIGS];
+	memset(configs, 'Z', sizeof(configs));
+	netConfigCount = OSL_MAX_NET_CONFIGS;
+	failConfigIpAt = 2;
+	unterminatedConfigNameAt = 3;
+
+	CHECK_EQ(oslGetNetConfigs(NULL), 0);
+	int count = oslGetNetConfigs(configs);
+	CHECK_EQ(count, OSL_MAX_NET_CONFIGS);
+	CHECK_EQ(strcmp(configs[0].name, "cfg1"), 0);
+	CHECK_EQ(strcmp(configs[0].IP, "10.0.0.1"), 0);
+	CHECK_EQ(strcmp(configs[1].IP, ""), 0); // failed GetNetParam must leave empty string
+	CHECK_EQ(configs[2].name[sizeof(configs[2].name) - 1], '\0');
+	CHECK_EQ(strcmp(configs[OSL_MAX_NET_CONFIGS - 1].name, "cfg20"), 0);
+
+	netConfigCount = 0;
+	failConfigIpAt = -1;
+	unterminatedConfigNameAt = -1;
+}
+
+static void testNetInitTermAndModules(void) {
+	// Term before init must not tear down uninitialized subsystems
+	netTermCalls = 0;
+	badNetUnload = 0;
+	ended = 0;
+	CHECK_EQ(oslNetTerm(), 0);
+	CHECK_EQ(netTermCalls, 0);
+	CHECK_EQ(ended, 0);
+	CHECK_EQ(badNetUnload, 0);
+
+	// Partial module load failure must unwind loaded modules
+	failNetModAt = 3;
+	netModulesLoaded = 0;
+	CHECK_EQ(oslNetInit(), OSL_NET_ERROR_NET);
+	CHECK_EQ(netModulesLoaded, 0);
+	CHECK_EQ(badNetUnload, 0);
+	failNetModAt = -1;
+
+	// sceNetInit failure must unload all 6 net modules
+	failNetInit = 1;
+	netModulesLoaded = 0;
+	CHECK_EQ(oslNetInit(), OSL_NET_ERROR_NET);
+	CHECK_EQ(netModulesLoaded, 0);
+	CHECK_EQ(badNetUnload, 0);
+	failNetInit = 0;
+
+	// Full init and term lifecycle
+	CHECK_EQ(oslNetInit(), 0);
+	CHECK_EQ(oslIsNetActive(), 1);
+	CHECK_EQ(netModulesLoaded, 6);
+	CHECK_EQ(oslNetTerm(), 0);
+	CHECK_EQ(oslIsNetActive(), 0);
+	CHECK_EQ(netModulesLoaded, 0);
+	CHECK_EQ(badNetUnload, 0);
+	CHECK_EQ(netTermCalls, 1);
+
+	// Second term must be a no-op
+	CHECK_EQ(oslNetTerm(), 0);
+	CHECK_EQ(netTermCalls, 1);
+	CHECK_EQ(badNetUnload, 0);
+	ended = 0;
+}
+
+static void testConnectToAPAbort(void) {
+	apctlDisconnectCalls = 0;
+	apctlStateScript = PSP_NET_APCTL_STATE_SCANNING;
+	osl_quit = 0;
+	CHECK_EQ(oslConnectToAP(1, 5, abortCallback), OSL_USER_ABORTED);
+	CHECK_EQ(apctlDisconnectCalls, 1);
+
+	apctlDisconnectCalls = 0;
+	osl_quit = 1;
+	CHECK_EQ(oslConnectToAP(1, 5, NULL), OSL_USER_ABORTED);
+	CHECK_EQ(apctlDisconnectCalls, 1);
+	osl_quit = 0;
+	apctlStateScript = PSP_NET_APCTL_STATE_GOT_IP;
+}
+
+static void testResolveAndPostNull(void) {
+	char ip[64];
+	CHECK_EQ(oslResolveAddress(NULL, ip), OSL_ERR_RESOLVER_RESOLVING);
+	CHECK_EQ(oslResolveAddress("127.0.0.1", NULL), OSL_ERR_RESOLVER_RESOLVING);
+	CHECK_EQ(oslResolveAddress("127.0.0.1", ip), 0);
+	CHECK_EQ(strcmp(ip, "127.0.0.1"), 0);
+
+	char reply[16];
+	respond(200, 4);
+	CHECK_EQ(oslNetPostForm("http://host/form", NULL, reply, sizeof(reply)), 1);
+	CHECK_EQ(strcmp(reply, "nnnn"), 0);
+	CHECK_EQ(live, 0);
+}
+
+static int acceptCalls = 0;
+static socklen_t lastAcceptLen = 0;
+static int connectCalls = 0;
+static struct sockaddr_in lastConnectAddr;
+
+int osl_test_accept(int sock, struct sockaddr *addr, socklen_t *len) {
+	(void)sock;
+	(void)addr;
+	acceptCalls++;
+	lastAcceptLen = len ? *len : 0;
+	return 42;
+}
+
+int osl_test_connect(int sock, const struct sockaddr *addr, socklen_t len) {
+	(void)sock;
+	connectCalls++;
+	memset(&lastConnectAddr, 0, sizeof(lastConnectAddr));
+	if (addr && len >= (socklen_t)sizeof(lastConnectAddr)) {
+		memcpy(&lastConnectAddr, addr, sizeof(lastConnectAddr));
+	}
+	return 0;
+}
+
+__attribute__((noinline)) static void poisonStack(void) {
+	volatile unsigned char buf[256];
+	memset((void *)buf, 0x55, sizeof(buf));
+}
+
+static void testSocketsAndFdSet(void) {
+	fd_set set;
+	oslNetSocketSetClear(&set);
+	oslNetSocketSetClear(NULL);
+	oslNetSocketSetAdd(-1, &set);
+	oslNetSocketSetAdd(FD_SETSIZE, &set);
+	oslNetSocketSetAdd(1, NULL);
+	oslNetSocketSetRemove(-1, &set);
+	oslNetSocketSetRemove(FD_SETSIZE, &set);
+	CHECK_EQ(oslNetSocketSetIsMember(-1, &set), 0);
+	CHECK_EQ(oslNetSocketSetIsMember(FD_SETSIZE, &set), 0);
+	CHECK_EQ(oslNetSocketSetIsMember(1, NULL), 0);
+	CHECK_EQ(oslNetSocketSetSelect(1, NULL), -1);
+
+	connectCalls = 0;
+	CHECK_EQ(oslNetSocketConnect(5, NULL, 80), 0);
+	CHECK_EQ(oslNetSocketConnect(5, "invalid-ip", 80), 0);
+	CHECK_EQ(connectCalls, 0);
+
+	CHECK_EQ(oslNetSocketConnect(5, "127.0.0.1", 8080), 1);
+	CHECK_EQ(connectCalls, 1);
+	CHECK_EQ(lastConnectAddr.sin_family, AF_INET);
+	CHECK_EQ(ntohs(lastConnectAddr.sin_port), 8080);
+
+	acceptCalls = 0;
+	lastAcceptLen = 0;
+	poisonStack();
+	CHECK_EQ(oslNetSocketAccept(5), 42);
+	CHECK_EQ(acceptCalls, 1);
+	CHECK_EQ(lastAcceptLen, (socklen_t)sizeof(struct sockaddr_in));
+}
+
 int main(void) {
 	char workdir[] = "test_net.XXXXXX";
 	if (!mkdtemp(workdir)) {
@@ -457,6 +656,11 @@ int main(void) {
 	longPath(248);
 	longPath(511);
 	derivedPathOverflowIsRejected();
+	testNetConfigs();
+	testNetInitTermAndModules();
+	testConnectToAPAbort();
+	testResolveAndPostNull();
+	testSocketsAndFdSet();
 	CHECK_EQ(chdir(".."), 0);
 	CHECK_EQ(rmdir(workdir), 0);
 	return TEST_RESULT();
