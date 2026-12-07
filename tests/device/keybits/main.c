@@ -28,7 +28,7 @@ static void padFields(u32 v, char *out) {
 	OSL_KEYLIST k;
 	k.value = v;
 	*out = 0;
-#define F(x) if (k.x) strcat(out, #x " ");
+#define F(x) if (k.x) strcat(out, k.x == 1 ? #x " " : #x "(!=1) ");
 	F(select) F(start) F(up) F(right) F(down) F(left) F(L) F(R) F(triangle) F(circle) F(cross) F(square) F(home) F(hold) F(note)
 #undef F
 }
@@ -37,7 +37,7 @@ static void remoteFields(u32 v, char *out) {
 	OSL_REMOTEKEYLIST k;
 	k.value = v;
 	*out = 0;
-#define F(x) if (k.x) strcat(out, #x " ");
+#define F(x) if (k.x) strcat(out, k.x == 1 ? #x " " : #x "(!=1) ");
 	F(rmplaypause) F(rmforward) F(rmback) F(rmvolup) F(rmvoldown) F(rmhold)
 #undef F
 }

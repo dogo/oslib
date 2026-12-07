@@ -29,7 +29,14 @@ typedef uint32_t u32;
 
 void oslHandleLoadNoFailError(const char *filename);
 extern int osl_quit;
+#ifdef OSL_TEST_MESSAGEBOX
+#include "keys.h"
+#include "messagebox.h"
+void oslWaitVSync(void);
+void oslQuit(void);
+#else
 void oslFatalError(const char *format, ...);
+#endif
 extern int (*osl_powerCallback)(int, int, void *);
 
 #ifdef OSL_TEST_NET_WRAP

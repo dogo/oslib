@@ -16,7 +16,9 @@ typedef uint32_t OSL_COLOR;
 #define OSL_IN_RAM  0
 #define OSL_IN_VRAM 1
 
-#define RGBA(r, g, b, a) (((r) & 0xff) | (((g) & 0xff) << 8) | (((b) & 0xff) << 16) | (((a) & 0xff) << 24))
+#define RGBA(r, g, b, a) (((r) & 0xffu) | (((g) & 0xffu) << 8) | (((b) & 0xffu) << 16) | (((a) & 0xffu) << 24))
+
+#define RGB(r, g, b) RGBA(r, g, b, 0xffu)
 
 #define GU_SPRITES      6
 #define GU_TEXTURE_16BIT (2 << 0)
@@ -79,5 +81,23 @@ void oslSyncDrawing(void);
 void oslFlushDataCache(void);
 void oslDrawFillRect(int x0, int y0, int x1, int y1, OSL_COLOR color);
 void oslCls(void);
+
+#ifdef OSL_TEST_MESSAGEBOX
+extern OSL_IMAGE osl_secondaryBufferImage;
+extern int osl_ditheringEnabled, osl_isDrawingStarted;
+
+#define OSL_SECONDARY_BUFFER (&osl_secondaryBufferImage)
+#define oslGetDrawBuffer() osl_curBuf
+#define oslResetScreenClipping() oslSetScreenClipping(0, 0, osl_curBuf->sizeX, osl_curBuf->sizeY)
+
+void oslStartDrawing(void);
+void oslEndDrawing(void);
+void oslSetDrawBuffer(OSL_IMAGE *img);
+void oslSetDithering(int enabled);
+void oslSetScreenClipping(int x0, int y0, int x1, int y1);
+void oslDrawGradientRect(int x0, int y0, int x1, int y1, OSL_COLOR c0, OSL_COLOR c1, OSL_COLOR c2, OSL_COLOR c3);
+void oslDrawRect(int x0, int y0, int x1, int y1, OSL_COLOR color);
+void oslDrawLine(int x0, int y0, int x1, int y1, OSL_COLOR color);
+#endif
 
 #endif

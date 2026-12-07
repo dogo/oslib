@@ -125,4 +125,27 @@ int sceAudioSetChannelDataLen(int channel, int samplecount);
 #define PSP_POWER_CB_POWER_SWITCH 0x80000000
 #define PSP_POWER_CB_RESUME_COMPLETE 0x00040000
 
+#ifdef OSL_TEST_MESSAGEBOX
+typedef struct {
+	unsigned int TimeStamp, Buttons;
+	unsigned char Lx, Ly, Rsrv[6];
+} SceCtrlData;
+
+#define PSP_CTRL_HOME 0x10000
+#define PSP_HPRM_PLAYPAUSE 0x01
+#define PSP_HPRM_FORWARD 0x04
+#define PSP_HPRM_BACK 0x08
+#define PSP_HPRM_VOL_UP 0x10
+#define PSP_HPRM_VOL_DOWN 0x20
+#define PSP_HPRM_HOLD 0x80
+
+int sceCtrlSetSamplingCycle(int cycle);
+int sceCtrlSetSamplingMode(int mode);
+int sceCtrlPeekBufferPositive(SceCtrlData *data, int count);
+int scePowerTick(int type);
+int sceHprmIsRemoteExist(void);
+int sceHprmPeekCurrentKey(u32 *keys);
+int sceDisplayWaitVblankStart(void);
+#endif
+
 #endif
