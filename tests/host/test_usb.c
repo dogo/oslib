@@ -4,7 +4,9 @@
 #include <string.h>
 #include "usb.h"
 
-static int failModuleAt = -1;
+static int failLoadAt = -1;
+static int failStartAt = -1;
+static int failUnloadOnce = 0;
 static int failBusStart = 0;
 static int failStorStart = 0;
 static int failSetCapacity = 0;
@@ -12,6 +14,7 @@ static int failSetCapacity = 0;
 static int nextModId = 100;
 static int loadedCount = 0;
 static SceUID loadedStack[16];
+static int startedStack[16];
 static int badStopUnloadCalls = 0;
 static int stopCalls = 0;
 static int unloadCalls = 0;
@@ -22,7 +25,9 @@ static int badDriverStops = 0;
 static int devctlCalls = 0;
 
 static void resetStubs(void) {
-	failModuleAt = -1;
+	failLoadAt = -1;
+	failStartAt = -1;
+	failUnloadOnce = 0;
 	failBusStart = 0;
 	failStorStart = 0;
 	failSetCapacity = 0;
@@ -38,33 +43,79 @@ static void resetStubs(void) {
 	devctlCalls = 0;
 }
 
-SceUID pspSdkLoadStartModule(const char *filename, int mpid) {
-	(void)filename; (void)mpid;
-	if (failModuleAt >= 0 && loadedCount == failModuleAt) {
+SceUID sceKernelLoadModule(const char *path, int flags, SceKernelLMOption *option) {
+	(void)path; (void)flags; (void)option;
+	if (failLoadAt >= 0 && loadedCount == failLoadAt) {
 		return -1;
 	}
 	SceUID id = nextModId++;
-	if (loadedCount < 16)
-		loadedStack[loadedCount++] = id;
+	if (loadedCount < 16) {
+		loadedStack[loadedCount] = id;
+		startedStack[loadedCount] = 0;
+		loadedCount++;
+	}
 	return id;
+}
+
+int sceKernelStartModule(SceUID modid, SceSize argsize, void *argp, int *status, void *option) {
+	(void)argsize; (void)argp; (void)option;
+	if (status) *status = 0;
+	if (loadedCount <= 0 || loadedStack[loadedCount - 1] != modid) {
+		badStopUnloadCalls++;
+		return -1;
+	}
+	if (failStartAt >= 0 && (loadedCount - 1) == failStartAt) {
+		return -1;
+	}
+	startedStack[loadedCount - 1] = 1;
+	return 0;
+}
+
+SceUID pspSdkLoadStartModule(const char *filename, int mpid) {
+	(void)mpid;
+	SceUID id = sceKernelLoadModule(filename, 0, NULL);
+	if (id < 0) return id;
+	int status = 0;
+	int res = sceKernelStartModule(id, 0, NULL, &status, NULL);
+	if (res < 0) return res; // mirrors PSPSDK: leaves loaded module resident
+	return id;
+}
+
+static int findLoaded(SceUID modid) {
+	for (int i = 0; i < loadedCount; i++) {
+		if (loadedStack[i] == modid)
+			return i;
+	}
+	return -1;
 }
 
 int sceKernelStopModule(SceUID modid, SceSize argsize, void *argp, int *status, void *option) {
 	(void)argsize; (void)argp; (void)option;
 	if (status) *status = 0;
 	stopCalls++;
-	if (loadedCount <= 0 || loadedStack[loadedCount - 1] != modid) {
+	int idx = findLoaded(modid);
+	if (idx < 0) {
 		badStopUnloadCalls++;
 		return -1;
 	}
+	startedStack[idx] = 0;
 	return 0;
 }
 
 int sceKernelUnloadModule(SceUID modid) {
 	unloadCalls++;
-	if (loadedCount <= 0 || loadedStack[loadedCount - 1] != modid) {
+	int idx = findLoaded(modid);
+	if (idx < 0) {
 		badStopUnloadCalls++;
 		return -1;
+	}
+	if (failUnloadOnce) {
+		failUnloadOnce = 0;
+		return -1;
+	}
+	for (int i = idx; i < loadedCount - 1; i++) {
+		loadedStack[i] = loadedStack[i + 1];
+		startedStack[i] = startedStack[i + 1];
 	}
 	loadedCount--;
 	return 0;
@@ -139,11 +190,20 @@ static void testDeinitBeforeInit(void) {
 
 static void testPartialFailures(void) {
 	resetStubs();
-	failModuleAt = 3;
+	failLoadAt = 3;
 	CHECK_EQ(oslInitUsbStorage(), -1);
 	CHECK_EQ(loadedCount, 0);
 	CHECK_EQ(stopCalls, 3);
 	CHECK_EQ(unloadCalls, 3);
+	CHECK_EQ(badStopUnloadCalls, 0);
+	CHECK_EQ(badDriverStops, 0);
+
+	// Load succeeds at index 3, but start fails: must unload module 3 as well as 2..0
+	resetStubs();
+	failStartAt = 3;
+	CHECK_EQ(oslInitUsbStorage(), -1);
+	CHECK_EQ(loadedCount, 0);
+	CHECK_EQ(unloadCalls, 4);
 	CHECK_EQ(badStopUnloadCalls, 0);
 	CHECK_EQ(badDriverStops, 0);
 
@@ -172,6 +232,33 @@ static void testPartialFailures(void) {
 	CHECK_EQ(storRunning, 0);
 	CHECK_EQ(badStopUnloadCalls, 0);
 	CHECK_EQ(badDriverStops, 0);
+}
+
+static void testUnloadFailureRetainsId(void) {
+	resetStubs();
+	CHECK_EQ(oslInitUsbStorage(), 0);
+	CHECK_EQ(loadedCount, 8);
+
+	// First unload attempt fails on module 7: deinit must report error and retain ID
+	failUnloadOnce = 1;
+	CHECK(oslDeinitUsbStorage() < 0);
+	CHECK_EQ(loadedCount, 1);
+
+	// Re-init must not overwrite the retained ID; cleanup retries unload and succeeds
+	CHECK_EQ(oslDeinitUsbStorage(), 0);
+	CHECK_EQ(loadedCount, 0);
+	CHECK_EQ(badStopUnloadCalls, 0);
+
+	// And if unload fails again during re-init cleanup, re-init fails without leaking
+	CHECK_EQ(oslInitUsbStorage(), 0);
+	failUnloadOnce = 1;
+	CHECK(oslDeinitUsbStorage() < 0);
+	CHECK_EQ(loadedCount, 1);
+	failUnloadOnce = 1;
+	CHECK_EQ(oslInitUsbStorage(), -1);
+	CHECK_EQ(loadedCount, 1);
+	CHECK_EQ(oslDeinitUsbStorage(), 0);
+	CHECK_EQ(loadedCount, 0);
 }
 
 static void testFullLifecycleAndDoubleDeinit(void) {
@@ -210,6 +297,7 @@ static void testFullLifecycleAndDoubleDeinit(void) {
 int main(void) {
 	testDeinitBeforeInit();
 	testPartialFailures();
+	testUnloadFailureRetainsId();
 	testFullLifecycleAndDoubleDeinit();
 	return TEST_RESULT();
 }

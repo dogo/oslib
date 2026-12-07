@@ -1,4 +1,5 @@
 #include <pspkernel.h>
+#include <string.h>
 #include "oslib.h"
 #include "usb.h"
 
@@ -10,22 +11,59 @@ static int usbStorStarted = 0;
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Private functions
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Helper function to stop and unload a module
-static void oslStopUnloadModule(SceUID modID) {
-	if (modID >= 0) {
-		int status = 0;
-		sceKernelStopModule(modID, 0, NULL, &status, NULL);
-		sceKernelUnloadModule(modID);
+// Helper function to stop and unload a module, preserving its ID if unloading fails
+static int oslStopUnloadModule(SceUID *modID) {
+	if (*modID < 0)
+		return 0;
+
+	int status = 0;
+	sceKernelStopModule(*modID, 0, NULL, &status, NULL);
+	int res = sceKernelUnloadModule(*modID);
+	if (res >= 0) {
+		*modID = -1;
+		return 0;
 	}
+	return res;
 }
 
-static void oslUnloadUsbModules(void) {
+static int oslUnloadUsbModules(void) {
+	int err = 0;
 	for (int i = 7; i >= 0; i--) {
 		if (modules[i] >= 0) {
-			oslStopUnloadModule(modules[i]);
-			modules[i] = -1;
+			int res = oslStopUnloadModule(&modules[i]);
+			if (res < 0 && err == 0) {
+				err = res;
+			}
 		}
 	}
+	return err;
+}
+
+static int oslLoadStartKernelModule(const char *path, SceUID *outModId) {
+	SceKernelLMOption option;
+	memset(&option, 0, sizeof(option));
+	option.size = sizeof(option);
+	option.mpidtext = PSP_MEMORY_PARTITION_KERNEL;
+	option.mpiddata = PSP_MEMORY_PARTITION_KERNEL;
+	option.position = 0;
+	option.access = 1;
+
+	SceUID modid = sceKernelLoadModule(path, 0, &option);
+	if (modid < 0) {
+		*outModId = -1;
+		return modid;
+	}
+	*outModId = modid;
+
+	int status = 0;
+	int res = sceKernelStartModule(modid, 0, NULL, &status, NULL);
+	if (res < 0) {
+		if (sceKernelUnloadModule(modid) >= 0) {
+			*outModId = -1;
+		}
+		return res;
+	}
+	return 0;
 }
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -36,6 +74,11 @@ int oslInitUsbStorage() {
 
 	if (usbBusStarted && usbStorStarted) {
 		return 0;
+	}
+
+	// Clean up any modules retained from an earlier failed unload before re-initializing
+	if (oslUnloadUsbModules() < 0) {
+		return -1;
 	}
 
 	// Load and start necessary kernel modules
@@ -51,11 +94,11 @@ int oslInitUsbStorage() {
 	};
 
 	for (int i = 0; i < 8; i++) {
-		modules[i] = pspSdkLoadStartModule(modulePaths[i], PSP_MEMORY_PARTITION_KERNEL);
-		if (modules[i] < 0) {
-			modules[i] = -1;
-			oslUnloadUsbModules();
-			return -1; // Error loading module
+		if (oslLoadStartKernelModule(modulePaths[i], &modules[i]) < 0) {
+			for (int j = i - 1; j >= 0; j--) {
+				oslStopUnloadModule(&modules[j]);
+			}
+			return -1; // Error loading or starting module
 		}
 	}
 
@@ -124,7 +167,5 @@ int oslDeinitUsbStorage() {
 	}
 
 	// Stop and unload all loaded modules in reverse order
-	oslUnloadUsbModules();
-
-	return 0;
+	return oslUnloadUsbModules();
 }

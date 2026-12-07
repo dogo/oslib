@@ -670,7 +670,7 @@ int oslNetSocketSetIsMember(int socket, fd_set *set) {
 }
 
 int oslNetSocketSetSelect(unsigned int maxsockets, fd_set *set) {
-	if (!set || maxsockets > (unsigned int)INT_MAX)
+	if (!set || maxsockets > (unsigned int)FD_SETSIZE)
 		return -1;
 
 	// TODO: Add argument manipulation of timeout etc.

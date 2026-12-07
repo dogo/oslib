@@ -567,6 +567,8 @@ static int acceptCalls = 0;
 static socklen_t lastAcceptLen = 0;
 static int connectCalls = 0;
 static struct sockaddr_in lastConnectAddr;
+static int selectCalls = 0;
+static int lastSelectNfds = -1;
 
 int osl_test_accept(int sock, struct sockaddr *addr, socklen_t *len) {
 	(void)sock;
@@ -583,6 +585,13 @@ int osl_test_connect(int sock, const struct sockaddr *addr, socklen_t len) {
 	if (addr && len >= (socklen_t)sizeof(lastConnectAddr)) {
 		memcpy(&lastConnectAddr, addr, sizeof(lastConnectAddr));
 	}
+	return 0;
+}
+
+int osl_test_select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, struct timeval *timeout) {
+	(void)readfds; (void)writefds; (void)exceptfds; (void)timeout;
+	selectCalls++;
+	lastSelectNfds = nfds;
 	return 0;
 }
 
@@ -603,7 +612,13 @@ static void testSocketsAndFdSet(void) {
 	CHECK_EQ(oslNetSocketSetIsMember(-1, &set), 0);
 	CHECK_EQ(oslNetSocketSetIsMember(FD_SETSIZE, &set), 0);
 	CHECK_EQ(oslNetSocketSetIsMember(1, NULL), 0);
+	selectCalls = 0;
 	CHECK_EQ(oslNetSocketSetSelect(1, NULL), -1);
+	CHECK_EQ(oslNetSocketSetSelect((unsigned int)FD_SETSIZE + 1, &set), -1);
+	CHECK_EQ(selectCalls, 0);
+	CHECK_EQ(oslNetSocketSetSelect((unsigned int)FD_SETSIZE, &set), 0);
+	CHECK_EQ(selectCalls, 1);
+	CHECK_EQ(lastSelectNfds, FD_SETSIZE);
 
 	connectCalls = 0;
 	CHECK_EQ(oslNetSocketConnect(5, NULL, 80), 0);
