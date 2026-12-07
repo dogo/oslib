@@ -78,9 +78,9 @@ struct remotePsp {
 int oslAdhocInit(char *productID);
 
 /**
- * @brief Retrieves the current connection state.
+ * @brief Retrieves the AdHoc initialization state.
  *
- * @return Current connection state (see remotePspState).
+ * @return ADHOC_INIT or ADHOC_UNINIT.
  */
 int oslAdhocGetState();
 
@@ -120,7 +120,9 @@ struct remotePsp *oslAdhocGetPspByIndex(int index);
  * @param aPsp Pointer to the remotePsp structure.
  * @param timeOut Timeout for the connection request, in seconds; 0 waits until the peer answers or leaves.
  * @param requestConnectionCB Callback function for connection status updates.
- * @return 0 on success, negative value on error.
+ * @return OSL_ADHOC_ACCEPTED or OSL_ADHOC_ESTABLISHED on acceptance,
+ * OSL_ADHOC_JOINED on rejection, or a negative value on error, timeout,
+ * cancellation, or peer disconnect.
  */
 int oslAdhocRequestConnection(struct remotePsp *aPsp, int timeOut, int (*requestConnectionCB)(int aPspState));
 
