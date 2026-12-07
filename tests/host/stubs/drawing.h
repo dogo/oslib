@@ -15,6 +15,9 @@ typedef uint32_t OSL_COLOR;
 
 #define OSL_IN_RAM  0
 #define OSL_IN_VRAM 1
+#define OSL_LOCATION_MASK 7
+#define OSL_SWIZZLED 8
+#define OSL_UNSWIZZLED 16
 
 #define RGBA(r, g, b, a) (((r) & 0xffu) | (((g) & 0xffu) << 8) | (((b) & 0xffu) << 16) | (((a) & 0xffu) << 24))
 
@@ -56,6 +59,8 @@ typedef struct {
 } OSL_IMAGE;
 
 extern const u8 osl_pixelWidth[6];
+extern const u8 osl_paletteSizes[6];
+extern int osl_colorKeyEnabled, osl_colorKeyValue;
 extern OSL_IMAGE *osl_curBuf;
 extern int osl_textureEnabled;
 extern int osl_intraInit;
@@ -72,6 +77,12 @@ void sceKernelDcacheWritebackInvalidateRange(const void *p, unsigned int size);
 
 OSL_IMAGE *oslCreateImage(int larg, int haut, short location, short pixelFormat);
 void oslDeleteImage(OSL_IMAGE *img);
+OSL_IMAGE *oslLoadImageFileGIF(char *filename, int location, int pixelFormat);
+OSL_IMAGE *oslConvertImageTo(OSL_IMAGE *img, int location, int pixelFormat);
+int oslConvertColor(int pfDst, int pfSrc, int color);
+int oslImageLocationIsSwizzled(int location);
+void oslSwizzleImage(OSL_IMAGE *img);
+void oslUncacheImage(OSL_IMAGE *img);
 OSL_PALETTE *oslCreatePalette(int nElements, short pixelFormat);
 int oslBlendColor(OSL_COLOR color);
 void oslSetTexture(OSL_IMAGE *img);

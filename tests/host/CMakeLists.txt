@@ -46,3 +46,17 @@ osl_host_test(test_text text.c vfile/VirtualFile.c vfile/vfsFile.c)
 osl_host_test(test_usb usb.c)
 osl_host_test(test_keys keys.c messagebox.c)
 target_compile_definitions(test_keys PRIVATE OSL_TEST_MESSAGEBOX)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib/dgif_lib.c")
+	set(GIFLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib")
+	set(GIFLIB_HOST_SRCS
+		${GIFLIB_DIR}/dgif_lib.c
+		${GIFLIB_DIR}/gif_err.c
+		${GIFLIB_DIR}/gifalloc.c
+		${GIFLIB_DIR}/openbsd-reallocarray.c
+	)
+	set_source_files_properties(${GIFLIB_HOST_SRCS} PROPERTIES COMPILE_OPTIONS "-w")
+	osl_host_test(test_gif image/format/oslLoadImageFileGIF.c vfile/VirtualFile.c vfile/vfsFile.c)
+	target_sources(test_gif PRIVATE ${GIFLIB_HOST_SRCS})
+	target_include_directories(test_gif PRIVATE ${GIFLIB_DIR})
+endif()
