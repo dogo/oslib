@@ -102,6 +102,7 @@ set(GIFLIB_SOURCES
 )
 set(INTRAFONT_SOURCES
     lib/libintraFont/src/intraFont.c
+    lib/libintraFont/src/intraFontSJIS.c
     lib/libintraFont/src/libccc.c
 )
 set(LIB_SOURCES

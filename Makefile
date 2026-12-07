@@ -83,6 +83,7 @@ PSPMATHOBJS := \
 
 INTRAFONTOBJS := \
 	$(LIB_DIR)/libintraFont/src/intraFont.o \
+	$(LIB_DIR)/libintraFont/src/intraFontSJIS.o \
 	$(LIB_DIR)/libintraFont/src/libccc.o
 
 GIFLIBOBJS := \
