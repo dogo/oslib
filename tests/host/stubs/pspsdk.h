@@ -98,6 +98,9 @@ typedef struct SceKernelLMOption {
 int sceKernelDevkitVersion(void);
 SceUID sceKernelLoadModule(const char *path, int flags, SceKernelLMOption *option);
 int sceKernelStartModule(SceUID modid, SceSize argsize, void *argp, int *status, void *option);
+int sceKernelStopModule(SceUID modid, SceSize argsize, void *argp, int *status, void *option);
+int sceKernelUnloadModule(SceUID modid);
+int sceIoDevctl(const char *dev, unsigned int cmd, void *indata, int inlen, void *outdata, int outlen);
 int sceUtilityLoadAvModule(int module);
 SceUID pspSdkLoadStartModule(const char *filename, int mpid);
 

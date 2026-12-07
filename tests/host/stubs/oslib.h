@@ -32,4 +32,15 @@ extern int osl_quit;
 void oslFatalError(const char *format, ...);
 extern int (*osl_powerCallback)(int, int, void *);
 
+#ifdef OSL_TEST_NET_WRAP
+#include <sys/select.h>
+#include <sys/socket.h>
+int osl_test_accept(int sock, struct sockaddr *addr, socklen_t *len);
+int osl_test_connect(int sock, const struct sockaddr *addr, socklen_t len);
+int osl_test_select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds, struct timeval *timeout);
+#define accept osl_test_accept
+#define connect osl_test_connect
+#define select osl_test_select
+#endif
+
 #endif

@@ -210,7 +210,7 @@ int oslNetSocketAccept(int socket);
  *
  * @param socket The socket descriptor.
  * @param port The port number to bind the socket to.
- * @return 0 on success, otherwise an error code.
+ * @return 1 on success, 0 on error.
  */
 int oslNetSocketBind(int socket, unsigned short port);
 
@@ -219,7 +219,7 @@ int oslNetSocketBind(int socket, unsigned short port);
  *
  * @param socket The socket descriptor.
  * @param maxconn The maximum number of connections to listen for.
- * @return 0 on success, otherwise an error code.
+ * @return 1 on success, 0 on error.
  */
 int oslNetSocketListen(int socket, unsigned int maxconn);
 
@@ -229,7 +229,7 @@ int oslNetSocketListen(int socket, unsigned int maxconn);
  * @param socket The socket descriptor.
  * @param ip The IP address of the remote host.
  * @param port The port number of the remote host.
- * @return 0 on success, otherwise an error code.
+ * @return 1 on success, 0 on error.
  */
 int oslNetSocketConnect(int socket, char *ip, unsigned short port);
 
