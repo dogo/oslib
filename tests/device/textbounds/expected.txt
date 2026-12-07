@@ -1,5 +1,8 @@
-font10.png   -> 10 letters (want 10) PASS
-font300.png  -> -1 letters (want -1) PASS
+font10.png      -> 10 letters (want 10) PASS
+font10_rgb.png  -> 10 letters (want 10) PASS
+font10_gray.png -> 10 letters (want 10) PASS
+font300.png     -> -1 letters (want -1) PASS
+font0.png       -> w=0 endX=10 PASS
 oslDrawStringf 1500 chars -> returned PASS
 oslPrintf 1500 chars      -> returned PASS
 oslConsolePrint scroll    -> 0xff00ff00 (want 0xff00ff00) PASS
