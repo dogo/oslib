@@ -202,9 +202,7 @@ OSL_SOUND *oslLoadSoundFileMOD(const char *filename, int stream);
  * initialize the Media Engine audio subsystem with #oslInitAudioME and OSL_FMT_MP3; until then, this function returns NULL.
  *
  * @param filename Path to the MP3 file. The file should be accessible on the device, and the path must be correctly specified.
- * @param stream Determines the loading behavior:
- *               - OSL_FMT_STREAM: Stream the sound from the file, using less memory but requiring more CPU for real-time decoding.
- *               - OSL_FMT_NONE: Load the entire sound file into memory, which uses more memory but less CPU during playback.
+ * @param stream Loading flags. Must include OSL_FMT_STREAM; MP3 playback only supports streaming and returns NULL if OSL_FMT_STREAM is not set.
  *
  * @return Pointer to the loaded OSL_SOUND structure, or NULL if the file fails to load or initialization requirements are not met.
  *
@@ -219,9 +217,7 @@ OSL_SOUND *oslLoadSoundFileMP3(const char *filename, int stream);
  * Media Engine audio subsystem must be initialized with #oslInitAudioME and OSL_FMT_AT3 first; until then, this function returns NULL.
  *
  * @param filename Path to the AT3 file. Ensure the file is stored locally and the path is correctly specified for successful loading.
- * @param stream Determines the loading method:
- *               - OSL_FMT_STREAM: Stream the sound from the file. This method minimizes memory usage but might increase CPU load due to ongoing decoding.
- *               - OSL_FMT_NONE: Load the sound completely into memory for quicker access at the cost of increased memory usage.
+ * @param stream Loading flags. Must include OSL_FMT_STREAM; AT3 playback only supports streaming and returns NULL if OSL_FMT_STREAM is not set.
  *
  * @return Pointer to the loaded OSL_SOUND structure, or NULL if the file fails to load or if pre-conditions are not met.
  *
