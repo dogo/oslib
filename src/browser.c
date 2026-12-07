@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <math.h>
+#include <limits.h>
 #include <psputility.h>
 #include <psputility_netmodules.h>
 #include <psputility_htmlviewer.h>
@@ -14,20 +14,28 @@
 
 #define BROWSER_MEMORY (10 * 1024 * 1024)
 
-static SceUID vpl;
+static SceUID vpl = -1;
 static pspUtilityHtmlViewerParam params;
 static int browserIsActive = 0;
 
 int oslBrowserInit(char *url, char *downloadDir, int browserMemory, unsigned int displaymode, unsigned int options, unsigned int interfacemode, unsigned int connectmode) {
 	int res;
 
+	if (browserIsActive || vpl >= 0 || sceUtilityHtmlViewerGetStatus() > PSP_UTILITY_DIALOG_NONE)
+		return OSL_BROWSER_ERROR_INIT;
+
 	if (browserMemory <= 0) {
 		browserMemory = BROWSER_MEMORY;
 	}
 
-	vpl = sceKernelCreateVpl("BrowserVpl", PSP_MEMORY_PARTITION_USER, 0, browserMemory + 256, NULL);
-	if (vpl < 0)
+	if (browserMemory > INT_MAX - 256)
 		return OSL_BROWSER_ERROR_MEMORY;
+
+	vpl = sceKernelCreateVpl("BrowserVpl", PSP_MEMORY_PARTITION_USER, 0, browserMemory + 256, NULL);
+	if (vpl < 0) {
+		vpl = -1;
+		return OSL_BROWSER_ERROR_MEMORY;
+	}
 
 	memset(&params, 0, sizeof(pspUtilityHtmlViewerParam));
 
@@ -55,12 +63,21 @@ int oslBrowserInit(char *url, char *downloadDir, int browserMemory, unsigned int
 	params.dldirname = downloadDir;
 
 	res = sceKernelAllocateVpl(vpl, params.memsize, &params.memaddr, NULL);
-	if (res < 0)
+	if (res < 0) {
+		sceKernelDeleteVpl(vpl);
+		vpl = -1;
+		params.memaddr = NULL;
 		return OSL_BROWSER_ERROR_MEMORY;
+	}
 
 	res = sceUtilityHtmlViewerInitStart(&params);
-	if (res < 0)
-		return res; // This return value is more informative
+	if (res < 0) {
+		sceKernelFreeVpl(vpl, params.memaddr);
+		sceKernelDeleteVpl(vpl);
+		vpl = -1;
+		params.memaddr = NULL;
+		return res;
+	}
 
 	browserIsActive = 1;
 	return 0;
@@ -95,7 +112,15 @@ int oslBrowserIsActive() {
 }
 
 void oslEndBrowser() {
-	sceKernelFreeVpl(vpl, params.memaddr);
-	sceKernelDeleteVpl(vpl);
+	if (sceUtilityHtmlViewerGetStatus() > PSP_UTILITY_DIALOG_NONE)
+		return;
+
+	if (vpl >= 0) {
+		if (params.memaddr)
+			sceKernelFreeVpl(vpl, params.memaddr);
+		sceKernelDeleteVpl(vpl);
+	}
+	params.memaddr = NULL;
+	vpl = -1;
 	browserIsActive = 0;
 }

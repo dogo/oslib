@@ -47,6 +47,9 @@ osl_host_test(test_usb usb.c)
 osl_host_test(test_keys keys.c messagebox.c)
 target_compile_definitions(test_keys PRIVATE OSL_TEST_MESSAGEBOX)
 
+osl_host_test(test_dialogs browser.c osk.c dialog.c)
+target_compile_definitions(test_dialogs PRIVATE OSL_TEST_DIALOGS malloc=osl_test_malloc free=osl_test_free)
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib/dgif_lib.c")
 	set(GIFLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib")
 	set(GIFLIB_HOST_SRCS

@@ -125,6 +125,16 @@ int sceAudioSetChannelDataLen(int channel, int samplecount);
 #define PSP_POWER_CB_POWER_SWITCH 0x80000000
 #define PSP_POWER_CB_RESUME_COMPLETE 0x00040000
 
+int sceDisplayWaitVblankStart(void);
+
+#ifdef OSL_TEST_DIALOGS
+struct SceKernelVplOptParam;
+SceUID sceKernelCreateVpl(const char *name, int part, int attr, SceSize size, struct SceKernelVplOptParam *opt);
+int sceKernelAllocateVpl(SceUID uid, SceSize size, void **data, unsigned int *timeout);
+int sceKernelFreeVpl(SceUID uid, void *data);
+int sceKernelDeleteVpl(SceUID uid);
+#endif
+
 #ifdef OSL_TEST_MESSAGEBOX
 typedef struct {
 	unsigned int TimeStamp, Buttons;
@@ -145,7 +155,6 @@ int sceCtrlPeekBufferPositive(SceCtrlData *data, int count);
 int scePowerTick(int type);
 int sceHprmIsRemoteExist(void);
 int sceHprmPeekCurrentKey(u32 *keys);
-int sceDisplayWaitVblankStart(void);
 #endif
 
 #endif
