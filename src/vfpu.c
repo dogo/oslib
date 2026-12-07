@@ -1,13 +1,10 @@
 #include "oslib.h"
 #include "vfpu_ops.h"
 
-#ifdef PSP
-
-// VFPU variables aligned to 64 bytes
-float vfpu_vars[4] __attribute__((aligned(64)));
-
 // Trigonometric constants
 #define DEG_TO_RAD 0.0174532925f
+
+#ifdef PSP
 
 // Avoid using these external methods as they are deprecated
 // r = f1 + f2
@@ -35,90 +32,94 @@ extern int vfpu_isubf(float f1, float f2);
 
 // Wrapper function for sine using VFPU
 float oslVfpu_sinf(float f1, float f2) {
-	register void *ptr __asm("a0") = vfpu_vars;
-	*(float *)ptr = f1;
-	*((float *)ptr + 1) = f2;
+	float vars[4] __attribute__((aligned(16)));
+	register void *ptr __asm("a0") = vars;
+	vars[0] = f1;
+	vars[1] = f2;
 	__asm__ volatile (
-		cgen_asm(lv_s(0, 0, R_a0, 0))    // Load f1
-		cgen_asm(lv_s(1, 1, R_a0, 0))    // Load f2
+		cgen_asm(lv_s(S_S000, 0, R_a0, 0)) // Load f1
+		cgen_asm(lv_s(S_S010, 1, R_a0, 0)) // Load f2
 
 		// Trigonometric functions expect input as angle*2/PI
-		cgen_asm(vcst_s(2, 5))           // Set constant 2/PI
-		cgen_asm(vmul_s(0, 0, 2))        // Multiply angle by 2/PI
+		cgen_asm(vcst_s(S_S020, 5))        // Set constant 2/PI
+		cgen_asm(vmul_s(S_S000, S_S000, S_S020)) // Multiply angle by 2/PI
 
-		cgen_asm(vsin_s(124, 0))         // Compute sin(f1)
-		cgen_asm(vmul_s(124, 124, 1))    // Multiply sin(f1) by f2
-		cgen_asm(sv_q(31, 0 * 4, R_a0, 0)) // Store result
-		: "=r" (ptr) : "r" (ptr) : "memory");
+		cgen_asm(vsin_s(S_S703, S_S000))   // Compute sin(f1)
+		cgen_asm(vmul_s(S_S703, S_S703, S_S010)) // Multiply sin(f1) by f2
+		cgen_asm(sv_q(Q_R703, 0, R_a0, 0)) // Store result
+		: : "r" (ptr) : "memory");
 
-	return vfpu_vars[0];
+	return vars[0];
 }
 
 // Wrapper function for cosine using VFPU
 float oslVfpu_cosf(float f1, float f2) {
-	register void *ptr __asm("a0") = vfpu_vars;
-	*(float *)ptr = f1;
-	*((float *)ptr + 1) = f2;
+	float vars[4] __attribute__((aligned(16)));
+	register void *ptr __asm("a0") = vars;
+	vars[0] = f1;
+	vars[1] = f2;
 	__asm__ volatile (
-		cgen_asm(lv_s(0, 0, R_a0, 0))    // Load f1
-		cgen_asm(lv_s(1, 1, R_a0, 0))    // Load f2
+		cgen_asm(lv_s(S_S000, 0, R_a0, 0)) // Load f1
+		cgen_asm(lv_s(S_S010, 1, R_a0, 0)) // Load f2
 
 		// Trigonometric functions expect input as angle*2/PI
-		cgen_asm(vcst_s(2, 5))           // Set constant 2/PI
-		cgen_asm(vmul_s(0, 0, 2))        // Multiply angle by 2/PI
+		cgen_asm(vcst_s(S_S020, 5))        // Set constant 2/PI
+		cgen_asm(vmul_s(S_S000, S_S000, S_S020)) // Multiply angle by 2/PI
 
-		cgen_asm(vcos_s(124, 0))         // Compute cos(f1)
-		cgen_asm(vmul_s(124, 124, 1))    // Multiply cos(f1) by f2
-		cgen_asm(sv_q(31, 0 * 4, R_a0, 0)) // Store result
-		: "=r" (ptr) : "r" (ptr) : "memory");
+		cgen_asm(vcos_s(S_S703, S_S000))   // Compute cos(f1)
+		cgen_asm(vmul_s(S_S703, S_S703, S_S010)) // Multiply cos(f1) by f2
+		cgen_asm(sv_q(Q_R703, 0, R_a0, 0)) // Store result
+		: : "r" (ptr) : "memory");
 
-	return vfpu_vars[0];
+	return vars[0];
 }
 
 // Cosine function wrapper with degree-to-radian conversion
 float oslCos(float angle, float dist) {
-	register void *ptr __asm("a0") = vfpu_vars;
-	*(float *)ptr = angle;
-	*((float *)ptr + 1) = dist;
-	*((float *)ptr + 2) = 90.0f;
+	float vars[4] __attribute__((aligned(16)));
+	register void *ptr __asm("a0") = vars;
+	vars[0] = angle;
+	vars[1] = dist;
+	vars[2] = 90.0f;
 
 	__asm__ volatile (
-		cgen_asm(lv_s(0, 0, R_a0, 0))    // Load angle
-		cgen_asm(lv_s(1, 1, R_a0, 0))    // Load distance
-		cgen_asm(lv_s(2, 2, R_a0, 0))    // Load 90.0
+		cgen_asm(lv_s(S_S000, 0, R_a0, 0)) // Load angle
+		cgen_asm(lv_s(S_S010, 1, R_a0, 0)) // Load distance
+		cgen_asm(lv_s(S_S020, 2, R_a0, 0)) // Load 90.0
 
-		cgen_asm(vdiv_s(0, 0, 2))        // Divide angle by 90
+		cgen_asm(vdiv_s(S_S000, S_S000, S_S020)) // Divide angle by 90
 
-		cgen_asm(vcos_s(124, 0))         // Compute cos(angle)
-		cgen_asm(vmul_s(124, 124, 1))    // Multiply by distance
+		cgen_asm(vcos_s(S_S703, S_S000))   // Compute cos(angle)
+		cgen_asm(vmul_s(S_S703, S_S703, S_S010)) // Multiply by distance
 
-		cgen_asm(sv_q(31, 0 * 4, R_a0, 0)) // Store result
-		: "=r" (ptr) : "r" (ptr) : "memory");
+		cgen_asm(sv_q(Q_R703, 0, R_a0, 0)) // Store result
+		: : "r" (ptr) : "memory");
 
-	return vfpu_vars[0];
+	return vars[0];
 }
 
 // Sine function wrapper with degree-to-radian conversion
 float oslSin(float angle, float dist) {
-	register void *ptr __asm("a0") = vfpu_vars;
-	*(float *)ptr = angle;
-	*((float *)ptr + 1) = dist;
-	*((float *)ptr + 2) = 90.0f;
+	float vars[4] __attribute__((aligned(16)));
+	register void *ptr __asm("a0") = vars;
+	vars[0] = angle;
+	vars[1] = dist;
+	vars[2] = 90.0f;
 
 	__asm__ volatile (
-		cgen_asm(lv_s(0, 0, R_a0, 0))    // Load angle
-		cgen_asm(lv_s(1, 1, R_a0, 0))    // Load distance
-		cgen_asm(lv_s(2, 2, R_a0, 0))    // Load 90.0
+		cgen_asm(lv_s(S_S000, 0, R_a0, 0)) // Load angle
+		cgen_asm(lv_s(S_S010, 1, R_a0, 0)) // Load distance
+		cgen_asm(lv_s(S_S020, 2, R_a0, 0)) // Load 90.0
 
-		cgen_asm(vdiv_s(0, 0, 2))        // Divide angle by 90
+		cgen_asm(vdiv_s(S_S000, S_S000, S_S020)) // Divide angle by 90
 
-		cgen_asm(vsin_s(124, 0))         // Compute sin(angle)
-		cgen_asm(vmul_s(124, 124, 1))    // Multiply by distance
+		cgen_asm(vsin_s(S_S703, S_S000))   // Compute sin(angle)
+		cgen_asm(vmul_s(S_S703, S_S703, S_S010)) // Multiply by distance
 
-		cgen_asm(sv_q(31, 0 * 4, R_a0, 0)) // Store result
-		: "=r" (ptr) : "r" (ptr) : "memory");
+		cgen_asm(sv_q(Q_R703, 0, R_a0, 0)) // Store result
+		: : "r" (ptr) : "memory");
 
-	return vfpu_vars[0];
+	return vars[0];
 }
 
 #else // Non-PSP implementations using standard math library
@@ -139,6 +140,14 @@ float vfpu_cosf(float f1, float f2) {
 
 float vfpu_sinf(float f1, float f2) {
 	return sinf(f1) * f2;
+}
+
+float oslVfpu_sinf(float f1, float f2) {
+	return vfpu_sinf(f1, f2);
+}
+
+float oslVfpu_cosf(float f1, float f2) {
+	return vfpu_cosf(f1, f2);
 }
 
 // Cosine function wrapper for non-PSP

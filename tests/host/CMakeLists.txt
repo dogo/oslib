@@ -53,6 +53,8 @@ target_compile_definitions(test_keys PRIVATE OSL_TEST_MESSAGEBOX)
 
 osl_host_test(test_dialogs browser.c osk.c dialog.c)
 target_compile_definitions(test_dialogs PRIVATE OSL_TEST_DIALOGS malloc=osl_test_malloc free=osl_test_free)
+osl_host_test(test_vfpu vfpu.c)
+target_link_libraries(test_vfpu PRIVATE m)
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib/dgif_lib.c")
 	set(GIFLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib")
