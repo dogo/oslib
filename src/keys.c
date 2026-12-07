@@ -4,10 +4,38 @@ int (*readButtonsFunctions)(SceCtrlData *pad_data, int count) = NULL;
 
 OSL_CONTROLLER osl_pad;
 OSL_REMOTECONTROLLER osl_remote;
+OSL_CONTROLLER *osl_keys = &osl_pad;
+OSL_REMOTECONTROLLER *osl_remotekeys = &osl_remote;
+
+static int oslUpdateAutoRepeat(int sameButtons, short init, short interval, short *counter) {
+	if (interval <= 0)
+		return 0;
+	if (!sameButtons) {
+		*counter = 0;
+		return 0;
+	}
+
+	// Find the first positive tick in the original repeat cadence.
+	int target = init;
+	if (target <= 0)
+		target = target % interval + interval;
+
+	if ((int)*counter + 1 < target) {
+		(*counter)++;
+		return 0;
+	}
+
+	// Reuse the short counter while keeping the next repeat interval ticks away.
+	*counter = target - interval;
+	return 1;
+}
 
 OSL_CONTROLLER *oslReadKeys() {
 	SceCtrlData ctl = { 0 };
 	SceCtrlData ctlHome = { 0 };
+
+	if (!osl_keys)
+		osl_keys = &osl_pad;
 
 	sceCtrlSetSamplingCycle(0);
 	sceCtrlSetSamplingMode(1);
@@ -58,19 +86,9 @@ OSL_CONTROLLER *oslReadKeys() {
 		}
 	}
 
-	// Auto-repeat logic
-	if (osl_keys->autoRepeatInterval > 0) {
-		// If button state changes -> reset counter to zero
-		if (osl_keys->lastHeld.value != ctl.Buttons) {
-			osl_keys->autoRepeatCounter = 0;
-		} else {
-			osl_keys->autoRepeatCounter++;
-			// Auto-repeat triggered -> activate every autoRepeatInterval ticks
-			if (osl_keys->autoRepeatCounter >= osl_keys->autoRepeatInit &&
-			    (osl_keys->autoRepeatCounter - osl_keys->autoRepeatInit) % osl_keys->autoRepeatInterval == 0) {
-				osl_keys->lastHeld.value &= ~osl_keys->autoRepeatMask;
-			}
-		}
+	if (oslUpdateAutoRepeat(osl_keys->lastHeld.value == ctl.Buttons, osl_keys->autoRepeatInit,
+	                        osl_keys->autoRepeatInterval, &osl_keys->autoRepeatCounter)) {
+		osl_keys->lastHeld.value &= ~osl_keys->autoRepeatMask;
 	}
 
 	// Update key states
@@ -85,6 +103,9 @@ OSL_CONTROLLER *oslReadKeys() {
 OSL_REMOTECONTROLLER *oslReadRemoteKeys() {
 	u32 remote = 0;
 
+	if (!osl_remotekeys)
+		osl_remotekeys = &osl_remote;
+
 	if (!sceHprmIsRemoteExist()) {
 		memset(&osl_remotekeys->held, 0, sizeof(OSL_REMOTEKEYLIST));
 		memset(&osl_remotekeys->pressed, 0, sizeof(OSL_REMOTEKEYLIST));
@@ -95,17 +116,9 @@ OSL_REMOTECONTROLLER *oslReadRemoteKeys() {
 
 	sceHprmPeekCurrentKey(&remote);
 
-	// Auto-repeat logic for remote keys
-	if (osl_remotekeys->autoRepeatInterval > 0) {
-		if (osl_remotekeys->lastHeld.value != remote) {
-			osl_remotekeys->autoRepeatCounter = 0;
-		} else {
-			osl_remotekeys->autoRepeatCounter++;
-			if (osl_remotekeys->autoRepeatCounter >= osl_remotekeys->autoRepeatInit &&
-			    (osl_remotekeys->autoRepeatCounter - osl_remotekeys->autoRepeatInit) % osl_remotekeys->autoRepeatInterval == 0) {
-				osl_remotekeys->lastHeld.value &= ~osl_remotekeys->autoRepeatMask;
-			}
-		}
+	if (oslUpdateAutoRepeat(osl_remotekeys->lastHeld.value == remote, osl_remotekeys->autoRepeatInit,
+	                        osl_remotekeys->autoRepeatInterval, &osl_remotekeys->autoRepeatCounter)) {
+		osl_remotekeys->lastHeld.value &= ~osl_remotekeys->autoRepeatMask;
 	}
 
 	// Update remote key states
@@ -131,15 +144,16 @@ void oslFlushKey() {
 
 int oslKbhit() {
 	OSL_CONTROLLER *keys = oslReadKeys();
-	int k = 0, j = 0;
+	unsigned int k = 0;
+	int j = 0;
 
-	for (int i = 0; i < 24; i++) {
-		if (keys->pressed.value & (1 << i)) {
-			k |= (i + 1) << j;
+	for (int i = 0; i < OSL_KEY_NOTE && j < 32; i++) {
+		if (keys->pressed.value & (1u << i)) {
+			k |= (unsigned int)(i + 1) << j;
 			j += 8;
 		}
 	}
-	return k;
+	return (int)k;
 }
 
 int oslWaitKey() {
@@ -161,6 +175,9 @@ int oslUnsetReadKeysFunction() {
 }
 
 int oslSetHoldForAnalog(int holdForAnalog) {
+	if (!osl_keys)
+		osl_keys = &osl_pad;
+
 	osl_keys->holdAffectsAnalog = holdForAnalog;
 	return 0;
 }

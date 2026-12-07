@@ -62,6 +62,11 @@ unsigned int oslMessageBox(const char *text, const char *title, unsigned int fla
 	OSL_IMAGE *curBuf = oslGetDrawBuffer();
 	OSL_FONT *ft = osl_curFont;
 	int dither = osl_ditheringEnabled;
+	int wasDrawing = osl_isDrawingStarted;
+	unsigned int result = 0;
+
+	if (!curBuf)
+		return 0;
 
 	// Start drawing
 	oslStartDrawing();
@@ -85,12 +90,14 @@ unsigned int oslMessageBox(const char *text, const char *title, unsigned int fla
 	oslSetBkColor(RGBA(0, 0, 0, 0));
 	oslSetTextColor(COLOR_TEXT);
 	oslSetScreenClipping(x0 + 3, y0 + 3, x1 - 3, y0 + 3 + 13);
-	oslDrawString(x0 + 8, y0 + 6, title);
+	if (title)
+		oslDrawString(x0 + 8, y0 + 6, title);
 	oslResetScreenClipping();
 
 	// Draw message text
 	oslSetTextColor(RGB(0, 0, 0));
-	oslDrawTextBox(x0 + 8, y0 + 22, x1 - 4, y1 - 30, text, 0);
+	if (text)
+		oslDrawTextBox(x0 + 8, y0 + 22, x1 - 4, y1 - 30, text, 0);
 
 	// Process buttons
 	for (i = 0; i < 3; i++) {
@@ -107,19 +114,19 @@ unsigned int oslMessageBox(const char *text, const char *title, unsigned int fla
 
 		switch (buttons[i].option) {
 		case OSL_MB_OK:
-			sprintf(buttons[i].text, "%c Ok", c);
+			snprintf(buttons[i].text, sizeof(buttons[i].text), "%c Ok", c);
 			break;
 		case OSL_MB_CANCEL:
-			sprintf(buttons[i].text, "%c Cancel", c);
+			snprintf(buttons[i].text, sizeof(buttons[i].text), "%c Cancel", c);
 			break;
 		case OSL_MB_YES:
-			sprintf(buttons[i].text, "%c Yes", c);
+			snprintf(buttons[i].text, sizeof(buttons[i].text), "%c Yes", c);
 			break;
 		case OSL_MB_NO:
-			sprintf(buttons[i].text, "%c No", c);
+			snprintf(buttons[i].text, sizeof(buttons[i].text), "%c No", c);
 			break;
 		case OSL_MB_QUIT:
-			sprintf(buttons[i].text, "%c Quit", c);
+			snprintf(buttons[i].text, sizeof(buttons[i].text), "%c Quit", c);
 			break;
 		default:
 			strcpy(buttons[i].text, "");
@@ -135,34 +142,32 @@ unsigned int oslMessageBox(const char *text, const char *title, unsigned int fla
 		oslDrawString(btX + 10 + BUTTON_SPACING * i, y1 - 23, buttons[i].text);
 	}
 
-	// Restore previous settings
+	// Restore the draw target while the display list is still active.
 	oslSetFont(ft);
 	oslSetDithering(dither);
+	oslSetDrawBuffer(curBuf);
+	oslEndDrawing();
 
-	// Event loop
 	while (!osl_quit) {
-		oslReadKeys();
+		OSL_CONTROLLER *pad = oslReadKeys();
 		for (i = 0; i < nbButtons; i++) {
-			if (osl_keys->pressed.value & (1 << (buttons[i].key - 1)))
+			int key = buttons[i].key;
+			if (key >= 1 && key <= OSL_KEY_NOTE && (pad->pressed.value & (1u << (key - 1))))
 				break;
 		}
 		if (i < nbButtons) {
 			if (buttons[i].option == OSL_MB_QUIT)
 				oslQuit();
-			else {
-				oslSetDrawBuffer(curBuf);
-				oslReadKeys();
-				return buttons[i].option;
-			}
+			else
+				result = buttons[i].option;
+			break;
 		}
-		if (nbButtons == 0) {
-			if (osl_keys->pressed.cross) {
-				oslSetDrawBuffer(curBuf);
-				break;
-			}
-		}
+		if (nbButtons == 0 && pad->pressed.cross)
+			break;
 		sceDisplayWaitVblankStart();
 	}
 	oslReadKeys();
-	return 0;
+	if (wasDrawing && !osl_quit)
+		oslStartDrawing();
+	return result;
 }

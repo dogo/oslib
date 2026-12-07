@@ -43,24 +43,24 @@ typedef union {
 	/// @cond
 	// Anonymous so the bits read as members of the union; documented in the table above
 	struct {
-		int select : 1; ///< Select button.
-		int reserved1 : 2; ///< Reserved for padding, do not use.
-		int start : 1;  ///< Start button.
-		int up : 1;     ///< Up on the D-pad.
-		int right : 1;  ///< Right on the D-pad.
-		int down : 1;   ///< Down on the D-pad.
-		int left : 1;   ///< Left on the D-pad.
-		int L : 1;      ///< L shoulder button.
-		int R : 1;      ///< R shoulder button.
-		int reserved2 : 2; ///< Reserved for padding, do not use.
-		int triangle : 1; ///< Triangle button.
-		int circle : 1; ///< Circle button.
-		int cross : 1;  ///< Cross button.
-		int square : 1; ///< Square button.
-		int home : 1;   ///< Home button (may not work).
-		int hold : 1;   ///< Hold button (power switch in the opposite direction).
-		int reserved3 : 5; ///< Reserved for padding, do not use.
-		int note : 1;   ///< Note button (may not work).
+		unsigned int select : 1; ///< Select button.
+		unsigned int reserved1 : 2; ///< Reserved for padding, do not use.
+		unsigned int start : 1;  ///< Start button.
+		unsigned int up : 1;     ///< Up on the D-pad.
+		unsigned int right : 1;  ///< Right on the D-pad.
+		unsigned int down : 1;   ///< Down on the D-pad.
+		unsigned int left : 1;   ///< Left on the D-pad.
+		unsigned int L : 1;      ///< L shoulder button.
+		unsigned int R : 1;      ///< R shoulder button.
+		unsigned int reserved2 : 2; ///< Reserved for padding, do not use.
+		unsigned int triangle : 1; ///< Triangle button.
+		unsigned int circle : 1; ///< Circle button.
+		unsigned int cross : 1;  ///< Cross button.
+		unsigned int square : 1; ///< Square button.
+		unsigned int home : 1;   ///< Home button (may not work).
+		unsigned int hold : 1;   ///< Hold button (power switch in the opposite direction).
+		unsigned int reserved3 : 5; ///< Reserved for padding, do not use.
+		unsigned int note : 1;   ///< Note button (may not work).
 	};
 	/// @endcond
 	unsigned int value;     ///< 32-bit value containing all keys.
@@ -262,14 +262,14 @@ typedef union {
 	/// @cond
 	// Anonymous so the bits read as members of the union; documented in the table above
 	struct {
-		int rmplaypause : 1; ///< Play/Pause button.
-		int reserved1 : 1; ///< Reserved for padding, do not use.
-		int rmforward : 1; ///< Forward button.
-		int rmback : 1;  ///< Back button.
-		int rmvolup : 1; ///< Volume Up button.
-		int rmvoldown : 1; ///< Volume Down button.
-		int reserved2 : 1; ///< Reserved for padding, do not use.
-		int rmhold : 1;  ///< Hold button (PSP_HPRM_HOLD is bit 7).
+		unsigned int rmplaypause : 1; ///< Play/Pause button.
+		unsigned int reserved1 : 1; ///< Reserved for padding, do not use.
+		unsigned int rmforward : 1; ///< Forward button.
+		unsigned int rmback : 1;  ///< Back button.
+		unsigned int rmvolup : 1; ///< Volume Up button.
+		unsigned int rmvoldown : 1; ///< Volume Down button.
+		unsigned int reserved2 : 1; ///< Reserved for padding, do not use.
+		unsigned int rmhold : 1;  ///< Hold button (PSP_HPRM_HOLD is bit 7).
 	};
 	/// @endcond
 	u32 value;                ///< 32-bit value containing all keys.

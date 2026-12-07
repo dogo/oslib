@@ -14,8 +14,6 @@ int osl_quit = 0;
 int osl_vblInterruptNumber = 0;
 int (*osl_powerCallback)(int, int, void *) = NULL;
 int (*osl_exitCallback)(int, int, void *) = NULL;
-OSL_CONTROLLER *osl_keys;
-OSL_REMOTECONTROLLER *osl_remotekeys;
 
 int osl_noFail = 0;
 int osl_isinus[OSL_MAX_ANGLE + 1];
