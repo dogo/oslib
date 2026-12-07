@@ -6,15 +6,17 @@
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <unistd.h>
 
 extern volatile int osl_audioActive[];
+void oslAudioChannelThreadCallback(int channel, void *buf, unsigned int reqn);
 
 // calloc is osl_test_calloc in every source of this test (CMakeLists.txt): it fails the
 // allocations of a channel's buffer (4 KB and up) while failBuffers is set
 #undef calloc
 void *calloc(size_t n, size_t size); // its <stdlib.h> declaration was renamed too
-static volatile int failBuffers;
+static atomic_int failBuffers;
 
 void *osl_test_calloc(size_t n, size_t size) {
 	if (failBuffers && n * size >= 4096) return NULL;
@@ -51,10 +53,14 @@ OSL_SOUND *oslLoadSoundFileAT3(const char *filename, int stream) {
 }
 
 // PSP threads on pthreads: ids are slot + 1, the main thread is 0
-#define MAX_THREADS 64
+#define MAX_THREADS 512
+static pthread_mutex_t threadMutex = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int failThread, joinedThreads, invalidJoins, failReserve, releases;
 static struct {
 	SceKernelThreadEntry entry;
-	char args[16];
+	int voice;
+	pthread_t thread;
+	int started, joined;
 	SceSize arglen;
 } threads[MAX_THREADS];
 static int nthreads;
@@ -63,25 +69,31 @@ static __thread int currentThread;
 SceUID sceKernelCreateThread(const char *name, SceKernelThreadEntry entry, int initPriority, int stackSize,
                              unsigned int attr, void *option) {
 	(void)name; (void)initPriority; (void)stackSize; (void)attr; (void)option;
-	if (nthreads == MAX_THREADS) return -1;
-	threads[nthreads].entry = entry;
-	return ++nthreads;
+	pthread_mutex_lock(&threadMutex);
+	int id = -1;
+	if (!failThread && nthreads < MAX_THREADS) {
+		threads[nthreads].entry = entry;
+		id = ++nthreads;
+	}
+	pthread_mutex_unlock(&threadMutex);
+	return id;
 }
 
 static void *runThread(void *id) {
 	currentThread = (int)(intptr_t)id;
-	threads[currentThread - 1].entry(threads[currentThread - 1].arglen, threads[currentThread - 1].args);
+	threads[currentThread - 1].entry(threads[currentThread - 1].arglen, &threads[currentThread - 1].voice);
 	return NULL;
 }
 
 int sceKernelStartThread(SceUID thid, SceSize arglen, void *argp) {
 	// The PSP copies the arguments to the new thread's stack
-	memcpy(threads[thid - 1].args, argp, arglen);
+	pthread_mutex_lock(&threadMutex);
+	memcpy(&threads[thid - 1].voice, argp, arglen);
 	threads[thid - 1].arglen = arglen;
-	pthread_t t;
-	if (pthread_create(&t, NULL, runThread, (void *)(intptr_t)thid)) return -1;
-	pthread_detach(t);
-	return 0;
+	int result = pthread_create(&threads[thid - 1].thread, NULL, runThread, (void *)(intptr_t)thid);
+	threads[thid - 1].started = result == 0;
+	pthread_mutex_unlock(&threadMutex);
+	return result ? -1 : 0;
 }
 
 int sceKernelExitDeleteThread(int status) {
@@ -90,8 +102,23 @@ int sceKernelExitDeleteThread(int status) {
 }
 
 int sceKernelWaitThreadEnd(SceUID thid, unsigned int *timeout) {
-	(void)thid; (void)timeout;
-	return 0;
+	(void)timeout;
+	pthread_mutex_lock(&threadMutex);
+	if (thid <= 0 || thid > nthreads || !threads[thid - 1].started) {
+		invalidJoins++;
+		pthread_mutex_unlock(&threadMutex);
+		return -1;
+	}
+	pthread_t thread = threads[thid - 1].thread;
+	int joined = threads[thid - 1].joined;
+	threads[thid - 1].joined = 1;
+	pthread_mutex_unlock(&threadMutex);
+	if (joined)
+		return 0;
+	int result = pthread_join(thread, NULL);
+	if (result == 0)
+		joinedThreads++;
+	return result;
 }
 
 int sceKernelDeleteThread(SceUID thid) {
@@ -103,7 +130,15 @@ int sceKernelGetThreadId(void) {
 	return currentThread;
 }
 
+static atomic_int watchDeleteWait, deleteWaits;
+
 int sceKernelDelayThread(unsigned int delay) {
+	if (watchDeleteWait && currentThread == 0) {
+		unsigned int flags = sceKernelCpuSuspendIntr();
+		if (!osl_audioActive[0])
+			deleteWaits++;
+		sceKernelCpuResumeIntr(flags);
+	}
 	return usleep(delay);
 }
 
@@ -119,19 +154,37 @@ void sceKernelCpuResumeIntr(unsigned int flags) {
 	pthread_mutex_unlock(&interrupts);
 }
 
-int sceAudioChReserve(int channel, int samplecount, int format) {
-	(void)samplecount; (void)format;
-	return channel;
+static int getActive(int voice) {
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	int active = osl_audioActive[voice];
+	sceKernelCpuResumeIntr(flags);
+	return active;
 }
 
-int sceAudioChRelease(int channel) {
-	(void)channel;
+static atomic_int reserves, reservedSamples, reservedFormat;
+enum { AUDIO_HANDLE_BASE = 32 };
+
+int sceAudioChReserve(int channel, int samplecount, int format) {
+	if (failReserve)
+		return -1;
+	reserves++;
+	reservedSamples = samplecount;
+	reservedFormat = format;
+	return AUDIO_HANDLE_BASE + channel;
+}
+
+int sceAudioChRelease(int handle) {
+	CHECK(handle >= AUDIO_HANDLE_BASE && handle < AUDIO_HANDLE_BASE + OSL_NUM_AUDIO_CHANNELS);
+	releases++;
 	return 0;
 }
 
-static volatile int loudOutput[8]; // a channel output a non-silent sample
+static atomic_int loudOutput[8]; // a channel output a non-silent sample
 
-int sceAudioOutputPannedBlocking(int channel, int leftvol, int rightvol, void *buf) {
+int sceAudioOutputPannedBlocking(int handle, int leftvol, int rightvol, void *buf) {
+	int channel = handle - AUDIO_HANDLE_BASE;
+	if (channel < 0 || channel >= OSL_NUM_AUDIO_CHANNELS)
+		abort();
 	(void)leftvol; (void)rightvol;
 	int bytes = osl_audioVoices[channel].numSamples * (osl_audioVoices[channel].mono ? 2 : 4);
 	for (int i = 0; i < bytes; i++)
@@ -140,25 +193,31 @@ int sceAudioOutputPannedBlocking(int channel, int leftvol, int rightvol, void *b
 }
 
 // Like the PSP, refuse a reconfiguration while the last buffer plays: busyCalls times
-static volatile int dataLen[8], channelFormat[8], busyCalls;
+static atomic_int dataLen[8], channelFormat[8], busyCalls;
 
 static int busy(void) {
-	return busyCalls > 0 && __atomic_sub_fetch(&busyCalls, 1, __ATOMIC_SEQ_CST) >= 0;
+	return busyCalls > 0 && atomic_fetch_sub(&busyCalls, 1) > 0;
 }
 
-int sceAudioChangeChannelConfig(int channel, int format) {
+int sceAudioChangeChannelConfig(int handle, int format) {
+	int channel = handle - AUDIO_HANDLE_BASE;
+	if (channel < 0 || channel >= OSL_NUM_AUDIO_CHANNELS)
+		return -1;
 	if (busy()) return (int)0x80260002;
 	channelFormat[channel] = format;
 	return 0;
 }
 
-int sceAudioSetChannelDataLen(int channel, int samplecount) {
+int sceAudioSetChannelDataLen(int handle, int samplecount) {
+	int channel = handle - AUDIO_HANDLE_BASE;
+	if (channel < 0 || channel >= OSL_NUM_AUDIO_CHANNELS)
+		return -1;
 	if (busy()) return (int)0x80260002;
 	dataLen[channel] = samplecount;
 	return 0;
 }
 
-static volatile int deleted;
+static atomic_int deleted;
 
 // An end callback that deletes its own sound, on the channel's thread
 static int deleteSelf(OSL_SOUND *s, int voice) {
@@ -172,10 +231,10 @@ static int deleteSelf(OSL_SOUND *s, int voice) {
 static void playToEnd(OSL_SOUND *s) {
 	deleted = 0;
 	oslPlaySound(s, 0);
-	for (int ms = 0; ms < 2000 && osl_audioActive[0]; ms++)
+	for (int ms = 0; ms < 2000 && getActive(0); ms++)
 		usleep(1000);
 	CHECK(deleted);
-	CHECK_EQ(osl_audioActive[0], 0);
+	CHECK_EQ(getActive(0), 0);
 }
 
 static int endAtOnce(unsigned int voice, void *buf, unsigned int length) {
@@ -241,7 +300,7 @@ static void wavDeletedByItsEndCallback(int stream) {
 	remove(path);
 }
 
-static volatile int inCallback;
+static atomic_int inCallback;
 
 // Every buffer ends the sound, slowly, so a stop can land while the callback runs
 static int slowEnd(unsigned int voice, void *buf, unsigned int length) {
@@ -264,7 +323,7 @@ static void loopingSoundStopsDuringItsCallback(void) {
 		usleep(1000);
 	CHECK(inCallback);
 	oslStopSound(s);
-	CHECK_EQ(osl_audioActive[0], 0);
+	CHECK_EQ(getActive(0), 0);
 	oslDeleteSound(s);
 }
 
@@ -282,7 +341,7 @@ static void stopWhileSelfDeletingSoundDecodes(void) {
 	CHECK(inCallback);
 	oslStopSound(s);
 	CHECK_EQ(deleted, 0);
-	CHECK_EQ(osl_audioActive[0], 0);
+	CHECK_EQ(getActive(0), 0);
 	oslDeleteSound(s);
 }
 
@@ -303,10 +362,10 @@ static void endCallbacksStopEachOther(void) {
 		peer[i]->endCallback = stopPeer;
 		oslPlaySound(peer[i], i);
 	}
-	for (int ms = 0; ms < 2000 && (osl_audioActive[0] || osl_audioActive[1]); ms++)
+	for (int ms = 0; ms < 2000 && (getActive(0) || getActive(1)); ms++)
 		usleep(1000);
-	CHECK_EQ(osl_audioActive[0], 0);
-	CHECK_EQ(osl_audioActive[1], 0);
+	CHECK_EQ(getActive(0), 0);
+	CHECK_EQ(getActive(1), 0);
 	oslDeleteSound(peer[0]);
 	oslDeleteSound(peer[1]);
 }
@@ -366,14 +425,14 @@ static void stopCancelsBlockedDriver(void) {
 	oslStopSound(inputSound);
 	CHECK(inputFinished);
 	CHECK(!inputDeleted);
-	CHECK_EQ(osl_audioActive[1], 0);
+	CHECK_EQ(getActive(1), 0);
 	oslDeleteSound(inputSound);
 	CHECK(inputDeleted);
 }
 
 static void cancelInputAndWait(OSL_SOUND *s) {
 	cancelInput(s);
-	while (osl_audioActive[1])
+	while (getActive(1))
 		usleep(1000);
 }
 
@@ -401,17 +460,17 @@ static void endCallbackDeletesOtherSound(int finishDuringStop) {
 	s->playSound = s->stopSound = s->deleteSound = nop;
 	s->endCallback = deleteOtherSound;
 	oslPlaySound(s, 0);
-	for (int ms = 0; ms < 2000 && (osl_audioActive[0] || osl_audioActive[1]); ms++)
+	for (int ms = 0; ms < 2000 && (getActive(0) || getActive(1)); ms++)
 		usleep(1000);
-	CHECK_EQ(osl_audioActive[0], 0);
-	CHECK_EQ(osl_audioActive[1], 0);
+	CHECK_EQ(getActive(0), 0);
+	CHECK_EQ(getActive(1), 0);
 	CHECK(inputFinished);
 	CHECK(inputDeleted);
 	oslDeleteSound(s);
 }
 
 // Sounds identified by userdata[0] that play three buffers and record the length asked for
-static volatile int played[4], lengthSeen[4];
+static atomic_int played[4], lengthSeen[4];
 
 static int threeBuffers(unsigned int voice, void *buf, unsigned int length) {
 	int id = osl_audioVoices[voice].sound->userdata[0];
@@ -431,22 +490,22 @@ static OSL_SOUND *countingSound(int id, int numSamples) {
 }
 
 static void waitIdle(void) {
-	for (int ms = 0; ms < 2000 && (osl_audioActive[0] || osl_audioActive[1]); ms++)
+	for (int ms = 0; ms < 2000 && (getActive(0) || getActive(1)); ms++)
 		usleep(1000);
-	CHECK_EQ(osl_audioActive[0], 0);
-	CHECK_EQ(osl_audioActive[1], 0);
+	CHECK_EQ(getActive(0), 0);
+	CHECK_EQ(getActive(1), 0);
 }
 
 // End callbacks that play another sound: next[voice] on voice target[voice], then hold the
 // channel thread for holdMs so the main thread can act while that play is pending
 static OSL_SOUND *next[2];
 static int target[2], holdMs, meet;
-static volatile int chained, entered;
+static atomic_int chained, entered;
 
 static int playNext(OSL_SOUND *s, int voice) {
 	(void)s;
 	// With meet, both end callbacks are running before either plays
-	__atomic_add_fetch(&entered, 1, __ATOMIC_SEQ_CST);
+	atomic_fetch_add(&entered, 1);
 	while (meet && entered < 2)
 		usleep(1000);
 	oslPlaySound(next[voice], target[voice]);
@@ -533,7 +592,7 @@ static void mainActsWhilePlayPending(int action) {
 		oslPlaySound(c, 0);
 	} else {
 		oslStopSound(a);
-		CHECK(osl_audioVoices[0].sound != a);
+		CHECK_EQ(oslGetSoundChannel(a), -1);
 	}
 	waitIdle();
 	CHECK_EQ(played[1], action == STOP_OLD ? 3 : 0);
@@ -565,7 +624,7 @@ static VIRTUAL_FILE *noFile(OSL_SOUND *s) {
 }
 
 static OSL_SOUND *stopTarget, *stopper;
-static volatile int stopRequested;
+static atomic_int stopRequested;
 
 // On another channel's thread, oslStopSound only requests the stop
 static int stopTargetSound(OSL_SOUND *s, int voice) {
@@ -576,9 +635,9 @@ static int stopTargetSound(OSL_SOUND *s, int voice) {
 }
 
 static int waitEnd(int voice) {
-	for (int ms = 0; ms < 1000 && osl_audioActive[voice]; ms++)
+	for (int ms = 0; ms < 1000 && getActive(voice); ms++)
 		usleep(1000);
-	return osl_audioActive[voice] == 0;
+	return getActive(voice) == 0;
 }
 
 // Returns a sound on voice 0 whose stop, requested by an end callback on voice 1, is pending
@@ -600,7 +659,7 @@ static OSL_SOUND *stopPending(void) {
 	for (int ms = 0; ms < 1000 && !stopRequested; ms++)
 		usleep(1000);
 	CHECK(stopRequested);
-	CHECK_EQ(osl_audioActive[0], -1);
+	CHECK_EQ(getActive(0), -1);
 	return a;
 }
 
@@ -633,21 +692,28 @@ static OSL_SOUND *loopingStream(const char *path, int voice) {
 	CHECK(s != NULL);
 	oslSetSoundLoop(s, 1);
 	oslPlaySound(s, voice);
-	CHECK_EQ(osl_audioActive[voice], 1);
+	CHECK_EQ(getActive(voice), 1);
 	return s;
 }
 
 // A standby closed the stream's file: its channel's thread reopens it before its next callback
+static int streamReopened(OSL_SOUND *s) {
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	int reopened = s->suspendNumber == osl_suspendNumber;
+	sceKernelCpuResumeIntr(flags);
+	return reopened;
+}
+
 static int waitReopened(OSL_SOUND *s) {
-	for (int ms = 0; ms < 1000 && s->suspendNumber != osl_suspendNumber; ms++)
+	for (int ms = 0; ms < 1000 && !streamReopened(s); ms++)
 		usleep(1000);
-	return s->suspendNumber == osl_suspendNumber;
+	return streamReopened(s);
 }
 
 static int waitState(int voice, int state) {
-	for (int ms = 0; ms < 1000 && osl_audioActive[voice] != state; ms++)
+	for (int ms = 0; ms < 1000 && getActive(voice) != state; ms++)
 		usleep(1000);
-	return osl_audioActive[voice] == state;
+	return getActive(voice) == state;
 }
 
 // A paused stream stays paused across standby; resumed before VSync reopens its file, it waits
@@ -656,22 +722,22 @@ static void pausedStreamAcrossStandby(int resumeBeforeVSync) {
 	const char *path = writeTestWav();
 	OSL_SOUND *s = loopingStream(path, 2);
 	oslPauseSound(s, 1);
-	CHECK_EQ(osl_audioActive[2], 2);
+	CHECK_EQ(getActive(2), 2);
 	osl_powerCallback(0, PSP_POWER_CB_POWER_SWITCH, NULL);
-	CHECK_EQ(osl_audioActive[2], 2);
+	CHECK_EQ(getActive(2), 2);
 	osl_powerCallback(0, PSP_POWER_CB_RESUME_COMPLETE, NULL);
 	if (resumeBeforeVSync) {
 		oslPauseSound(s, 0);
-		CHECK_EQ(osl_audioActive[2], 3);
+		CHECK_EQ(getActive(2), 3);
 		oslAudioVSync();
 		CHECK(waitReopened(s));
 		CHECK(waitState(2, 1));
 	} else {
 		oslAudioVSync();
 		CHECK(waitReopened(s));
-		CHECK_EQ(osl_audioActive[2], 2);
+		CHECK_EQ(getActive(2), 2);
 		oslPauseSound(s, 0);
-		CHECK_EQ(osl_audioActive[2], 1);
+		CHECK_EQ(getActive(2), 1);
 	}
 	oslDeleteSound(s);
 	remove(path);
@@ -682,15 +748,15 @@ static void toggleSuspendedStream(void) {
 	const char *path = writeTestWav();
 	OSL_SOUND *s = loopingStream(path, 2);
 	osl_powerCallback(0, PSP_POWER_CB_POWER_SWITCH, NULL);
-	CHECK_EQ(osl_audioActive[2], 3);
+	CHECK_EQ(getActive(2), 3);
 	osl_powerCallback(0, PSP_POWER_CB_RESUME_COMPLETE, NULL);
 	oslPauseSound(s, -1);
-	CHECK_EQ(osl_audioActive[2], 2);
+	CHECK_EQ(getActive(2), 2);
 	oslAudioVSync();
 	CHECK(waitReopened(s));
-	CHECK_EQ(osl_audioActive[2], 2);
+	CHECK_EQ(getActive(2), 2);
 	oslPauseSound(s, -1);
-	CHECK_EQ(osl_audioActive[2], 1);
+	CHECK_EQ(getActive(2), 1);
 	oslDeleteSound(s);
 	remove(path);
 }
@@ -712,11 +778,11 @@ static void stopDuringVSyncReopen(void) {
 	a->playSound = a->stopSound = a->deleteSound = nop;
 	a->standBySound = noFile;
 	a->reactiveSound = stopWhileReopening;
-	oslPlaySound(a, 3);
 	a->isStreamed = 1;
 	strcpy(a->filename, path);
+	oslPlaySound(a, 3);
 	osl_powerCallback(0, PSP_POWER_CB_POWER_SWITCH, NULL);
-	CHECK_EQ(osl_audioActive[3], 3);
+	CHECK_EQ(getActive(3), 3);
 	osl_powerCallback(0, PSP_POWER_CB_RESUME_COMPLETE, NULL);
 	oslAudioVSync();
 	CHECK(waitEnd(3));
@@ -911,7 +977,8 @@ static void streamsRememberAbsolutePaths(void) {
 
 // A file source counting opens and closes; armed, its open ends a channel first, as another
 // audio thread's oslStopSound would while oslAudioVSync reopens a stream
-static int hookType = -1, hookOpens, hookCloses, stopOnOpen = -1;
+static int hookType = -1;
+static atomic_int hookOpens, hookCloses, stopOnOpen = -1;
 
 static int hookOpen(void *param1, int param2, int type, int mode, VIRTUAL_FILE *f) {
 	if (stopOnOpen >= 0) {
@@ -922,6 +989,28 @@ static int hookOpen(void *param1, int param2, int type, int mode, VIRTUAL_FILE *
 	int ok = vfsMemOpen(param1, param2, type, mode, f);
 	hookOpens += ok;
 	return ok;
+}
+
+static pthread_mutex_t hookFileMutex = PTHREAD_MUTEX_INITIALIZER;
+
+static int hookRead(void *ptr, size_t size, size_t n, VIRTUAL_FILE *f) {
+	pthread_mutex_lock(&hookFileMutex);
+	int result = vfsMemRead(ptr, size, n, f);
+	pthread_mutex_unlock(&hookFileMutex);
+	return result;
+}
+
+static int hookTell(VIRTUAL_FILE *f) {
+	pthread_mutex_lock(&hookFileMutex);
+	int position = vfsMemTell(f);
+	pthread_mutex_unlock(&hookFileMutex);
+	return position;
+}
+
+static void hookSeek(VIRTUAL_FILE *f, int offset, int whence) {
+	pthread_mutex_lock(&hookFileMutex);
+	vfsMemSeek(f, offset, whence);
+	pthread_mutex_unlock(&hookFileMutex);
 }
 
 static int hookClose(VIRTUAL_FILE *f) {
@@ -936,6 +1025,9 @@ static void channelEndsDuringReopen(void) {
 	hook = vfsMemory;
 	hook.fOpen = hookOpen;
 	hook.fClose = hookClose;
+	hook.fRead = hookRead;
+	hook.fTell = hookTell;
+	hook.fSeek = hookSeek;
 	if (hookType < 0) hookType = VirtualFileRegisterSource(&hook);
 	static unsigned char wav[44 + 400];
 	const char *path = writeTestWav();
@@ -969,6 +1061,325 @@ static void channelEndsDuringReopen(void) {
 	CHECK_EQ(hookOpens, 3);
 	CHECK_EQ(hookCloses, 3);
 	oslRemoveVirtualFileList(&v, 1);
+}
+
+static atomic_int replayPlaying, replayStarts, replayEntered, replayRelease, replayOverlap, replayLength, replayFormat;
+
+static void trackStart(OSL_SOUND *s) {
+	(void)s;
+	if (atomic_fetch_add(&replayPlaying, 1))
+		replayOverlap++;
+	replayStarts++;
+	atomic_fetch_sub(&replayPlaying, 1);
+}
+
+static int gatedBuffer(unsigned int voice, void *buf, unsigned int length) {
+	if (atomic_fetch_add(&replayPlaying, 1))
+		replayOverlap++;
+	replayLength = length;
+	replayEntered++;
+	while (!replayRelease)
+		usleep(1000);
+	memset(buf, 0, length * (osl_audioVoices[voice].mono ? 2 : 4));
+	atomic_fetch_sub(&replayPlaying, 1);
+	return 0;
+}
+
+static OSL_SOUND *replaySound(void) {
+	OSL_SOUND *s = calloc(1, sizeof(*s));
+	s->playSound = trackStart;
+	s->audioCallback = gatedBuffer;
+	replayEntered = replayStarts = replayOverlap = 0;
+	replayRelease = 1;
+	return s;
+}
+
+static void replayDuringCallback(void) {
+	OSL_SOUND *s = replaySound();
+	replayRelease = 0;
+	int initialReserves = reserves;
+	oslPlaySound(s, 0);
+	while (!replayEntered)
+		usleep(1000);
+	oslPlaySound(s, 0);
+	CHECK_EQ(replayStarts, 1);
+	CHECK_EQ(replayOverlap, 0);
+	replayRelease = 1;
+	CHECK(waitEnd(0));
+	CHECK_EQ(replayStarts, 2);
+	CHECK_EQ(replayEntered, 2);
+	CHECK_EQ(reserves, initialReserves + 1);
+
+	for (int i = 0; i < 64; i++) {
+		oslPlaySound(s, 0);
+		usleep(i % 4 * 1000);
+	}
+	CHECK(waitEnd(0));
+	CHECK_EQ(replayOverlap, 0);
+	CHECK_EQ(oslGetSoundChannel(s), -1);
+	oslDeleteSound(s);
+}
+
+static atomic_int loopEntered, loopReleased;
+
+static int loopAfterStop(OSL_SOUND *s, int voice) {
+	loopEntered = 1;
+	while (!loopReleased)
+		usleep(1000);
+	return oslSoundLoopFunc(s, voice);
+}
+
+static void releaseLoop(OSL_SOUND *s) {
+	(void)s;
+	loopReleased = 1;
+}
+
+static void stopWinsOverLoop(void) {
+	OSL_SOUND *s = replaySound();
+	s->audioCallback = endAtOnce;
+	s->endCallback = loopAfterStop;
+	s->stopSound = releaseLoop;
+	oslPlaySound(s, 0);
+	while (!loopEntered)
+		usleep(1000);
+	oslStopSound(s);
+	CHECK_EQ(replayStarts, 1);
+	CHECK_EQ(getActive(0), 0);
+	oslDeleteSound(s);
+}
+
+static int trackConfiguration(unsigned int voice, void *buf, unsigned int length) {
+	int format = osl_audioVoices[voice].mono;
+	memset(buf, 0, length * (format ? 2 : 4));
+	replayLength = length;
+	replayFormat = format;
+	return 1;
+}
+
+static void replayNewConfiguration(void) {
+	OSL_SOUND *s = replaySound();
+	s->audioCallback = trackConfiguration;
+	int initialReserves = reserves;
+	oslPlaySound(s, 0);
+	s->numSamples = 1024;
+	replayLength = 0;
+	oslPlaySound(s, 0);
+	CHECK_EQ(reserves, initialReserves + 2);
+	CHECK_EQ(reservedSamples, 1024);
+	for (int ms = 0; ms < 1000 && replayLength != 1024; ms++)
+		usleep(1000);
+	CHECK_EQ(replayLength, 1024);
+
+	s->mono = 0x10;
+	oslPlaySound(s, 0);
+	CHECK_EQ(reserves, initialReserves + 3);
+	CHECK_EQ(reservedSamples, 1024);
+	CHECK_EQ(reservedFormat, 0x10);
+	for (int ms = 0; ms < 1000 && replayFormat != 0x10; ms++)
+		usleep(1000);
+	CHECK_EQ(replayFormat, 0x10);
+	CHECK_EQ(replayLength, 1024);
+	oslDeleteSound(s);
+}
+
+static void channelCreationFails(void) {
+	OSL_SOUND *s = replaySound();
+	int initialReleases = releases;
+	failReserve = 1;
+	oslPlaySound(s, 0);
+	failReserve = 0;
+	CHECK_EQ(getActive(0), 0);
+	CHECK_EQ(releases, initialReleases);
+	failThread = 1;
+	oslPlaySound(s, 0);
+	failThread = 0;
+	CHECK_EQ(getActive(0), 0);
+	CHECK_EQ(releases, initialReleases + 1);
+	CHECK_EQ(oslGetSoundChannel(s), -1);
+	// Supply a sound on the idle voice to detect a callback left by either failed play.
+	osl_audioVoices[0].sound = s;
+	unsigned char buf[2048];
+	oslAudioChannelThreadCallback(0, buf, 512);
+	osl_audioVoices[0].sound = NULL;
+	CHECK_EQ(replayStarts, 0);
+	CHECK_EQ(replayEntered, 0);
+	oslDeleteSound(s);
+}
+
+static atomic_int teardownVoices;
+
+static int playDuringTeardown(unsigned int voice, void *buf, unsigned int length) {
+	memset(buf, 0, length * 4);
+	atomic_fetch_or(&teardownVoices, 1 << voice);
+	usleep(20000);
+	return 1;
+}
+
+static int previousPowerCallback(int unknown, int flags, void *common) {
+	return 0;
+}
+
+static void deinitJoinsChannels(void) {
+	oslDeinitAudio();
+	osl_powerCallback = previousPowerCallback;
+	oslInitAudio();
+	OSL_SOUND *sounds[2];
+	for (int i = 0; i < 2; i++) {
+		sounds[i] = replaySound();
+		sounds[i]->audioCallback = playDuringTeardown;
+		oslPlaySound(sounds[i], i);
+	}
+	while (teardownVoices != 3)
+		usleep(1000);
+	int initialJoins = joinedThreads;
+	oslDeinitAudio();
+	CHECK_EQ(joinedThreads, initialJoins + 2);
+	CHECK_EQ(invalidJoins, 0);
+	CHECK(osl_powerCallback == previousPowerCallback);
+	for (int i = 0; i < 2; i++) {
+		CHECK_EQ(getActive(i), 0);
+		oslDeleteSound(sounds[i]);
+	}
+	osl_powerCallback = NULL;
+	oslInitAudio();
+}
+
+static int deinitOnChannel(OSL_SOUND *s, int voice) {
+	oslDeinitAudio();
+	return 0;
+}
+
+static void deinitFromCallback(void) {
+	OSL_SOUND *s = replaySound();
+	s->audioCallback = endAtOnce;
+	s->endCallback = deinitOnChannel;
+	oslPlaySound(s, 0);
+	CHECK(waitEnd(0));
+	CHECK(osl_powerCallback == NULL);
+	oslDeleteSound(s);
+	oslInitAudio();
+}
+
+static atomic_int standbyEntered, allowStandby, tellEntered, allowTell, powerDeleted, powerClosed, powerStop;
+static atomic_int deinitReturned;
+static int joinsBeforePowerDeinit;
+enum { DELETE_PLAYING, DELETE_IDLE, DEINIT_PLAYING };
+static int (*standbyCallback)(int, int, void *);
+
+static VIRTUAL_FILE *holdStandby(OSL_SOUND *s) {
+	standbyEntered = 1;
+	while (!allowStandby)
+		usleep(1000);
+	CHECK(!powerDeleted);
+	return s->data;
+}
+
+static int holdTell(VIRTUAL_FILE *f) {
+	tellEntered = 1;
+	while (!allowTell)
+		usleep(1000);
+	CHECK(!powerDeleted && !powerClosed);
+	return vfsMemTell(f);
+}
+
+static int closePowerFile(VIRTUAL_FILE *f) {
+	powerClosed = 1;
+	return vfsMemClose(f);
+}
+
+static void recordPowerStop(OSL_SOUND *s) {
+	(void)s;
+	powerStop = 1;
+}
+
+static void deletePowerSound(OSL_SOUND *s) {
+	powerDeleted = 1;
+	VirtualFileClose(s->data);
+}
+
+static void *runStandby(void *unused) {
+	(void)unused;
+	standbyCallback(0, PSP_POWER_CB_POWER_SWITCH, NULL);
+	return NULL;
+}
+
+static void *releaseStandbyAndTell(void *unused) {
+	int action = *(int *)unused;
+	if (action == DEINIT_PLAYING) {
+		while (joinedThreads == joinsBeforePowerDeinit && !deinitReturned)
+			usleep(1000);
+	} else {
+		while (!powerStop || (!deleteWaits && !powerDeleted))
+			usleep(1000);
+	}
+	CHECK(!powerDeleted && !powerClosed && !deinitReturned);
+	allowStandby = 1;
+	while (!tellEntered)
+		usleep(1000);
+	if (action == DEINIT_PLAYING) {
+		usleep(10000);
+	} else {
+		int waits = deleteWaits;
+		while (deleteWaits == waits && !powerDeleted)
+			usleep(1000);
+	}
+	CHECK(!powerDeleted && !powerClosed && !deinitReturned);
+	allowTell = 1;
+	return NULL;
+}
+
+static void finishDuringPowerCallback(int action) {
+	static VIRTUAL_FILE_SOURCE source;
+	static unsigned char data[16];
+	source = vfsMemory;
+	source.fTell = holdTell;
+	source.fClose = closePowerFile;
+	static int type = -1;
+	if (type < 0)
+		type = VirtualFileRegisterSource(&source);
+	standbyEntered = allowStandby = tellEntered = allowTell = powerDeleted = powerClosed = powerStop = deinitReturned = 0;
+	deleteWaits = 0;
+	OSL_SOUND *s = calloc(1, sizeof(*s));
+	s->data = VirtualFileOpen(data, sizeof(data), type, VF_O_READ);
+	CHECK(s->data != NULL);
+	s->isStreamed = 1;
+	s->suspendNumber = osl_suspendNumber;
+	s->playSound = nop;
+	s->audioCallback = keepPlaying;
+	s->stopSound = recordPowerStop;
+	s->deleteSound = deletePowerSound;
+	s->standBySound = holdStandby;
+	oslPlaySound(s, 0);
+	standbyCallback = osl_powerCallback;
+	pthread_t power, unblock;
+	CHECK_EQ(pthread_create(&power, NULL, runStandby, NULL), 0);
+	while (!standbyEntered)
+		usleep(1000);
+	if (action == DELETE_IDLE) {
+		oslAudioDeleteChannel(0);
+		CHECK(waitEnd(0));
+	}
+	joinsBeforePowerDeinit = joinedThreads;
+	CHECK_EQ(pthread_create(&unblock, NULL, releaseStandbyAndTell, &action), 0);
+	if (action == DEINIT_PLAYING) {
+		oslDeinitAudio();
+		deinitReturned = 1;
+		CHECK(tellEntered);
+	} else {
+		watchDeleteWait = 1;
+		oslDeleteSound(s);
+		watchDeleteWait = 0;
+		CHECK(tellEntered && powerDeleted && powerClosed);
+	}
+	CHECK_EQ(pthread_join(unblock, NULL), 0);
+	CHECK_EQ(pthread_join(power, NULL), 0);
+	if (action == DEINIT_PLAYING) {
+		CHECK(osl_powerCallback == NULL);
+		oslDeleteSound(s);
+		oslInitAudio();
+	} else {
+		standbyCallback(0, PSP_POWER_CB_RESUME_COMPLETE, NULL);
+	}
 }
 
 static void hung(int sig) {
@@ -1012,5 +1423,20 @@ int main(int argc, char **argv) {
 	if (!*only || !strcmp(only, "reopenwhilereading")) streamReopenedWhileReading();
 	if (!*only || !strcmp(only, "absolutepath")) streamsRememberAbsolutePaths();
 	if (!*only || !strcmp(only, "endduringreopen")) channelEndsDuringReopen();
+	if (!*only || !strcmp(only, "replayconcurrent")) replayDuringCallback();
+	if (!*only || !strcmp(only, "stopwins")) stopWinsOverLoop();
+	if (!*only || !strcmp(only, "replayreconfig")) replayNewConfiguration();
+	if (!*only || !strcmp(only, "createfail")) channelCreationFails();
+	if (!*only || !strcmp(only, "poweruaf")) finishDuringPowerCallback(DELETE_PLAYING);
+	if (!*only || !strcmp(only, "poweroffchannel")) finishDuringPowerCallback(DELETE_IDLE);
+	if (!*only || !strcmp(only, "deinitpower")) finishDuringPowerCallback(DEINIT_PLAYING);
+	if (!*only || !strcmp(only, "deinit")) deinitJoinsChannels();
+	if (!*only || !strcmp(only, "deinitcallback")) deinitFromCallback();
+
+	oslDeinitAudio();
+	CHECK_EQ(invalidJoins, 0);
+	for (int i = 0; i < nthreads; i++)
+		if (threads[i].started && !threads[i].joined)
+			CHECK_EQ(sceKernelWaitThreadEnd(i + 1, NULL), 0);
 	return TEST_RESULT();
 }
