@@ -124,7 +124,9 @@ int oslGetDialogStatus();
 /**
  * @brief Returns the button pressed in the dialog (only for message dialogs with enableYesno == 1).
  *
- * @return int The button pressed (e.g., OSL_DIALOG_OK or OSL_DIALOG_CANCEL).
+ * @return int The button pressed (a PSP_UTILITY_MSGDIALOG_RESULT_* value, such as
+ *             PSP_UTILITY_MSGDIALOG_RESULT_YES, PSP_UTILITY_MSGDIALOG_RESULT_NO, or
+ *             PSP_UTILITY_MSGDIALOG_RESULT_BACK).
  */
 int oslGetDialogButtonPressed();
 

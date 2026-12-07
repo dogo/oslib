@@ -71,7 +71,7 @@ extern void *oslVramMgrAllocBlock(int blockSize);
  *
  * @param blockAddress The address of the block to free.
  * @param blockSize The size of the block to free, in bytes.
- * @return 0 if the block was successfully freed, or a negative value if an error occurred.
+ * @return 1 if the block was successfully freed, or 0 if an error occurred.
  */
 extern int oslVramMgrFreeBlock(void *blockAddress, int blockSize);
 
@@ -83,7 +83,7 @@ extern int oslVramMgrFreeBlock(void *blockAddress, int blockSize);
  *
  * @param adrStart The start address for VRAM management.
  * @param size The size of the VRAM area to manage, in bytes.
- * @return 0 if the parameters were successfully set, or a negative value if an error occurred.
+ * @return 1 if the parameters were successfully set, or 0 if an error occurred.
  */
 extern int oslVramMgrSetParameters(void *adrStart, int size);
 

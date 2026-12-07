@@ -65,6 +65,8 @@ extern int oslStopUsbStorage();
  *
  *  This function deinitializes the USB modules, releasing any resources that
  *  were allocated during initialization.
+ *
+ *  @return Returns 0 on success, or a negative value on failure.
  */
 extern int oslDeinitUsbStorage();
 

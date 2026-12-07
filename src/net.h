@@ -147,7 +147,7 @@ int oslDisconnectFromAP();
 /**
  * @brief Gets the current Access Point state.
  *
- * @return The current AP state.
+ * @return The current AP state (OSL_APCTL_STATE_*), or OSL_ERR_APCTL_GETSTATE (< 0) on error.
  */
 int oslGetAPState();
 
