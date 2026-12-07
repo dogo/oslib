@@ -361,17 +361,16 @@
  */
 #define lv_q(vfpu_rd, offset, base, cache_policy)              \
 	(0xd8000000 |                            \
-	 ((base) << 21) |               \
-	 (((vfpu_rd) & 0x1f) << 16) | ((vfpu_rd) >> 4) |   \
-	 ((offset) << 2) |               \
-	 ((cache_policy) << 1))
+	 (((base) & 0x1f) << 21) |               \
+	 (((vfpu_rd) & 0x1f) << 16) | (((vfpu_rd) >> 5) & 1) |   \
+	 (((offset) & 0x3fff) << 2) |               \
+	 (((cache_policy) & 1) << 1))
 
 #define lv_s(vfpu_rd, offset, base, cache_policy)              \
 	(0xc8000000 |                            \
-	 ((base) << 21) |               \
-	 (((vfpu_rd) & 0x1f) << 16) | ((vfpu_rd) >> 4) |   \
-	 ((offset) << 2) |               \
-	 ((cache_policy) << 1))
+	 (((base) & 0x1f) << 21) |               \
+	 (((vfpu_rd) & 0x1f) << 16) | (((vfpu_rd) >> 5) & 3) |   \
+	 (((offset) & 0x3fff) << 2))
 
 
 /*
@@ -395,10 +394,10 @@
  */
 #define sv_q(vfpu_rt, offset, base, cache_policy)         \
 	(0xf8000000 |                  \
-	 ((base) << 21) |               \
-	 (((vfpu_rt) & 0x1f) << 16) | ((vfpu_rt) >> 4) |   \
-	 ((offset) << 2) |               \
-	 ((cache_policy) << 1))
+	 (((base) & 0x1f) << 21) |               \
+	 (((vfpu_rt) & 0x1f) << 16) | (((vfpu_rt) >> 5) & 1) |   \
+	 (((offset) & 0x3fff) << 2) |               \
+	 (((cache_policy) & 1) << 1))
 
 
 /*
@@ -470,8 +469,8 @@
     vfpu_regs[%vfpu_rd_q[2]] <- (int) low_16(vfpu_regs[%vfpu_rs_p[1]]) / 2
     vfpu_regs[%vfpu_rd_q[3]] <- (int) high_16(vfpu_regs[%vfpu_rs_p[1]]) / 2
  */
-#define vus2i_s(vfpu_rd, vfpu_rs)  (0xd03a0000 | ((vfpu_rd) << 16) | (vfpu_rd))
-#define vus2i_p(vfpu_rd, vfpu_rs)  (0xd03a0080 | ((vfpu_rd) << 16) | (vfpu_rd))
+#define vus2i_s(vfpu_rd, vfpu_rs)  (0xd03a0000 | (((vfpu_rs) & 0x7f) << 8) | ((vfpu_rd) & 0x7f))
+#define vus2i_p(vfpu_rd, vfpu_rs)  (0xd03a0080 | (((vfpu_rs) & 0x7f) << 8) | ((vfpu_rd) & 0x7f))
 
 
 /*
@@ -499,8 +498,8 @@
     vfpu_regs[%vfpu_rd_q[2]] <- (int) low_16(vfpu_regs[%vfpu_rs_p[1]])
     vfpu_regs[%vfpu_rd_q[3]] <- (int) high_16(vfpu_regs[%vfpu_rs_p[1]])
  */
-#define vs2i_s(vfpu_rd, vfpu_rs)  (0xd03b0000 | ((vfpu_rd) << 16) | (vfpu_rd))
-#define vs2i_p(vfpu_rd, vfpu_rs)  (0xd03b0080 | ((vfpu_rd) << 16) | (vfpu_rd))
+#define vs2i_s(vfpu_rd, vfpu_rs)  (0xd03b0000 | (((vfpu_rs) & 0x7f) << 8) | ((vfpu_rd) & 0x7f))
+#define vs2i_p(vfpu_rd, vfpu_rs)  (0xd03b0080 | (((vfpu_rs) & 0x7f) << 8) | ((vfpu_rd) & 0x7f))
 
 
 /*
@@ -1176,10 +1175,10 @@
         vfpu_regs[%vfpu_rd] <- 1.0 / vfpu_regs[%vfpu_rs]
  */
 
-#define vrcp_s(vfpu_rd, vfpu_rs) (0xd0100000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrcp_p(vfpu_rd, vfpu_rs) (0xd0100080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrcp_t(vfpu_rd, vfpu_rs) (0xd0108000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrcp_q(vfpu_rd, vfpu_rs) (0xd0108080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vrcp_s(vfpu_rd, vfpu_rs) (0xd0100000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrcp_p(vfpu_rd, vfpu_rs) (0xd0100080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrcp_t(vfpu_rd, vfpu_rs) (0xd0108000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrcp_q(vfpu_rd, vfpu_rs) (0xd0108080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 /*
  +-----------------------------------------+--+--------------+-+--------------+
@@ -1204,10 +1203,10 @@
         vfpu_regs[%vfpu_rd] <- 1.0 / sqrt(vfpu_regs[%vfpu_rs])
  */
 
-#define vrsq_s(vfpu_rd, vfpu_rs) (0xd0110000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrsq_p(vfpu_rd, vfpu_rs) (0xd0110080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrsq_t(vfpu_rd, vfpu_rs) (0xd0118000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrsq_q(vfpu_rd, vfpu_rs) (0xd0118080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vrsq_s(vfpu_rd, vfpu_rs) (0xd0110000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrsq_p(vfpu_rd, vfpu_rs) (0xd0110080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrsq_t(vfpu_rd, vfpu_rs) (0xd0118000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrsq_q(vfpu_rd, vfpu_rs) (0xd0118080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 
 /*
@@ -1237,10 +1236,10 @@
  */
 
 
-#define vsin_s(vfpu_rd, vfpu_rs) (0xd0120000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vsin_p(vfpu_rd, vfpu_rs) (0xd0120080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vsin_t(vfpu_rd, vfpu_rs) (0xd0128000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vsin_q(vfpu_rd, vfpu_rs) (0xd0128080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vsin_s(vfpu_rd, vfpu_rs) (0xd0120000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vsin_p(vfpu_rd, vfpu_rs) (0xd0120080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vsin_t(vfpu_rd, vfpu_rs) (0xd0128000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vsin_q(vfpu_rd, vfpu_rs) (0xd0128080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 /*
  +-----------------------------------------+--+--------------+-+--------------+
@@ -1268,10 +1267,10 @@
         like vsin(degrees/90) or vsin(2/PI * radians)
  */
 
-#define vcos_s(vfpu_rd, vfpu_rs) (0xd0130000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vcos_p(vfpu_rd, vfpu_rs) (0xd0130080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vcos_t(vfpu_rd, vfpu_rs) (0xd0138000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vcos_q(vfpu_rd, vfpu_rs) (0xd0138080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vcos_s(vfpu_rd, vfpu_rs) (0xd0130000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vcos_p(vfpu_rd, vfpu_rs) (0xd0130080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vcos_t(vfpu_rd, vfpu_rs) (0xd0138000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vcos_q(vfpu_rd, vfpu_rs) (0xd0138080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 /*
  +-----------------------------------------+--+--------------+-+--------------+
@@ -1296,10 +1295,10 @@
         vfpu_regs[%vfpu_rd] <- 2^(vfpu_regs[%vfpu_rs])
  */
 
-#define vexp2_s(vfpu_rd, vfpu_rs) (0xd0140000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vexp2_p(vfpu_rd, vfpu_rs) (0xd0140080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vexp2_t(vfpu_rd, vfpu_rs) (0xd0148000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vexp2_q(vfpu_rd, vfpu_rs) (0xd0148080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vexp2_s(vfpu_rd, vfpu_rs) (0xd0140000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vexp2_p(vfpu_rd, vfpu_rs) (0xd0140080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vexp2_t(vfpu_rd, vfpu_rs) (0xd0148000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vexp2_q(vfpu_rd, vfpu_rs) (0xd0148080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 
 /*
@@ -1325,10 +1324,10 @@
         vfpu_regs[%vfpu_rd] <- log2(vfpu_regs[%vfpu_rs])
  */
 
-#define vlog2_s(vfpu_rd, vfpu_rs) (0xd0150000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vlog2_p(vfpu_rd, vfpu_rs) (0xd0150080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vlog2_t(vfpu_rd, vfpu_rs) (0xd0158000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vlog2_q(vfpu_rd, vfpu_rs) (0xd0158080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vlog2_s(vfpu_rd, vfpu_rs) (0xd0150000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vlog2_p(vfpu_rd, vfpu_rs) (0xd0150080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vlog2_t(vfpu_rd, vfpu_rs) (0xd0158000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vlog2_q(vfpu_rd, vfpu_rs) (0xd0158080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 
 /*
@@ -1354,10 +1353,10 @@
         vfpu_regs[%vfpu_rd] <- sqrt(vfpu_regs[%vfpu_rs])
  */
 
-#define vsqrt_s(vfpu_rd, vfpu_rs) (0xd0160000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vsqrt_p(vfpu_rd, vfpu_rs) (0xd0160080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vsqrt_t(vfpu_rd, vfpu_rs) (0xd0168000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vsqrt_q(vfpu_rd, vfpu_rs) (0xd0168080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vsqrt_s(vfpu_rd, vfpu_rs) (0xd0160000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vsqrt_p(vfpu_rd, vfpu_rs) (0xd0160080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vsqrt_t(vfpu_rd, vfpu_rs) (0xd0168000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vsqrt_q(vfpu_rd, vfpu_rs) (0xd0168080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 
 /*
@@ -1383,10 +1382,10 @@
         vfpu_regs[%vfpu_rd] <- arcsin(vfpu_regs[%vfpu_rs])
  */
 
-#define vasin_s(vfpu_rd, vfpu_rs) (0xd0170000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vasin_p(vfpu_rd, vfpu_rs) (0xd0170080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vasin_t(vfpu_rd, vfpu_rs) (0xd0178000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vasin_q(vfpu_rd, vfpu_rs) (0xd0178080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vasin_s(vfpu_rd, vfpu_rs) (0xd0170000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vasin_p(vfpu_rd, vfpu_rs) (0xd0170080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vasin_t(vfpu_rd, vfpu_rs) (0xd0178000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vasin_q(vfpu_rd, vfpu_rs) (0xd0178080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 
 /*
@@ -1412,10 +1411,10 @@
         vfpu_regs[%vfpu_rd] <- -1/vfpu_regs[%vfpu_rs]
  */
 
-#define vnrcp_s(vfpu_rd, vfpu_rs) (0xd0180000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vnrcp_p(vfpu_rd, vfpu_rs) (0xd0180080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vnrcp_t(vfpu_rd, vfpu_rs) (0xd0188000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vnrcp_q(vfpu_rd, vfpu_rs) (0xd0188080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vnrcp_s(vfpu_rd, vfpu_rs) (0xd0180000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vnrcp_p(vfpu_rd, vfpu_rs) (0xd0180080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vnrcp_t(vfpu_rd, vfpu_rs) (0xd0188000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vnrcp_q(vfpu_rd, vfpu_rs) (0xd0188080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 
 /*
@@ -1441,10 +1440,10 @@
         vfpu_regs[%vfpu_rd] <- sqrt(vfpu_regs[%vfpu_rs])
  */
 
-#define vnsin_s(vfpu_rd, vfpu_rs) (0xd01a0000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vnsin_p(vfpu_rd, vfpu_rs) (0xd01a0080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vnsin_t(vfpu_rd, vfpu_rs) (0xd01a8000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vnsin_q(vfpu_rd, vfpu_rs) (0xd01a8080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vnsin_s(vfpu_rd, vfpu_rs) (0xd01a0000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vnsin_p(vfpu_rd, vfpu_rs) (0xd01a0080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vnsin_t(vfpu_rd, vfpu_rs) (0xd01a8000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vnsin_q(vfpu_rd, vfpu_rs) (0xd01a8080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 
 /*
@@ -1470,10 +1469,10 @@
         vfpu_regs[%vfpu_rd] <- 1/exp2(vfpu_regs[%vfpu_rs])
  */
 
-#define vrexp2_s(vfpu_rd, vfpu_rs) (0xd01c0000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrexp2_p(vfpu_rd, vfpu_rs) (0xd01c0080 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrexp2_t(vfpu_rd, vfpu_rs) (0xd01c8000 | (vfpu_rs << 8) | (vfpu_rd))
-#define vrexp2_q(vfpu_rd, vfpu_rs) (0xd01c8080 | (vfpu_rs << 8) | (vfpu_rd))
+#define vrexp2_s(vfpu_rd, vfpu_rs) (0xd01c0000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrexp2_p(vfpu_rd, vfpu_rs) (0xd01c0080 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrexp2_t(vfpu_rd, vfpu_rs) (0xd01c8000 | ((vfpu_rs) << 8) | (vfpu_rd))
+#define vrexp2_q(vfpu_rd, vfpu_rs) (0xd01c8080 | ((vfpu_rs) << 8) | (vfpu_rd))
 
 /*
  +----------------------+--------------+----+--------------+---+--------------+
