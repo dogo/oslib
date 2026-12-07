@@ -24,24 +24,35 @@ void drawLogo(OSL_IMAGE *logo, float y);
 static void LogoDrawTiles(OSL_IMAGE *img, float positions[TILE_HEIGHT][TILE_WIDTH]) {
 	OSL_FAST_VERTEX *vertices;
 	int nbVertices, x, y;
+	int tilesX = min(TILE_WIDTH, (img->sizeX + TILE_SIZE - 1) / TILE_SIZE);
+	int tilesY = min(TILE_HEIGHT, (img->sizeY + TILE_SIZE - 1) / TILE_SIZE);
+
+	if (tilesX <= 0 || tilesY <= 0) {
+		return;
+	}
 
 	oslSetTexture(img);
 
-	for (y = 0; y < TILE_HEIGHT; y++) {
-		vertices = (OSL_FAST_VERTEX *)sceGuGetMemory(TILE_WIDTH * 2 * sizeof(OSL_FAST_VERTEX));
+	for (y = 0; y < tilesY; y++) {
+		int v0 = y * TILE_SIZE;
+		int v1 = min(v0 + TILE_SIZE, (int)img->sizeY);
+		int tileH = v1 - v0;
+		vertices = (OSL_FAST_VERTEX *)sceGuGetMemory(tilesX * 2 * sizeof(OSL_FAST_VERTEX));
 		nbVertices = 0;
-		for (x = 0; x < TILE_WIDTH; x++) {
-			vertices[nbVertices].u = x * TILE_SIZE;
-			vertices[nbVertices].v = y * TILE_SIZE;
-			vertices[nbVertices].x = x * TILE_SIZE;
+		for (x = 0; x < tilesX; x++) {
+			int u0 = x * TILE_SIZE;
+			int u1 = min(u0 + TILE_SIZE, (int)img->sizeX);
+			vertices[nbVertices].u = u0;
+			vertices[nbVertices].v = v0;
+			vertices[nbVertices].x = u0;
 			vertices[nbVertices].y = positions[y][x];
 			vertices[nbVertices].z = 0;
 			nbVertices++;
 
-			vertices[nbVertices].u = x * TILE_SIZE + TILE_SIZE;
-			vertices[nbVertices].v = y * TILE_SIZE + TILE_SIZE;
-			vertices[nbVertices].x = x * TILE_SIZE + TILE_SIZE;
-			vertices[nbVertices].y = positions[y][x] + TILE_SIZE;
+			vertices[nbVertices].u = u1;
+			vertices[nbVertices].v = v1;
+			vertices[nbVertices].x = u1;
+			vertices[nbVertices].y = positions[y][x] + tileH;
 			vertices[nbVertices].z = 0;
 			nbVertices++;
 		}
@@ -173,7 +184,8 @@ void drawLogo(OSL_IMAGE *logo, float y) {
 		logo->stretchX = logo->sizeX;
 		logo->x = 0;
 	} else {
-		logo->stretchY = logo->sizeY - y;
+		float sy = logo->sizeY - y;
+		logo->stretchY = sy > 0 ? (int)sy : 0;
 		logo->stretchX = logo->sizeX + y;
 		logo->x = -y / 2;
 	}

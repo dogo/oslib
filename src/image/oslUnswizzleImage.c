@@ -49,6 +49,7 @@ void oslUnswizzleImage(OSL_IMAGE *img) {
 	}
 
 	// Copy image data to the temporary buffer
+	oslUncacheImageData(img);
 	memcpy(tempBuffer, img->data, img->totalSize);
 
 	// Unswizzle the texture

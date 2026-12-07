@@ -15,6 +15,7 @@
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
+typedef uint64_t u64;
 
 #define oslMin(x, y) (((x) < (y)) ? (x) : (y))
 #define oslMax(x, y) (((x) > (y)) ? (x) : (y))
@@ -60,6 +61,53 @@ int osl_test_select(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptf
 #define accept osl_test_accept
 #define connect osl_test_connect
 #define select osl_test_select
+#endif
+
+#ifdef OSL_TEST_IMAGE_CORE
+#include <sys/time.h>
+
+#define OSL_BENCH_SLOTS 8
+#define OSL_BENCH_SAMPLES 16
+#define OSL_BENCH_INIT 0
+#define OSL_BENCH_START 1
+#define OSL_BENCH_END 2
+#define OSL_BENCH_GET_LAST 3
+
+extern int osl_noFail;
+extern void (*osl_noFailCallback)(const char *filename, u32 reserved);
+extern volatile int osl_currentFrameRate;
+
+int oslGetNextPower2(int val);
+int oslMeanBenchmarkTestEx(int startend, int slot);
+int oslBenchmarkTestEx(int startend, int slot);
+void oslStartDrawing(void);
+void oslEndDrawing(void);
+void oslSwapBuffers(void);
+void oslWaitVSync(void);
+void oslQuit(void);
+void sceKernelExitGame(void);
+void sceKernelNotifyCallback(int cbid, int arg);
+void sceKernelSleepThreadCB(void);
+void sceKernelDcacheWritebackInvalidateAll(void);
+void oslAudioVSync(void);
+void oslSetTextColor(OSL_COLOR color);
+void oslSetBkColor(OSL_COLOR color);
+void oslPrintf_xy(int x, int y, const char *fmt, ...);
+float oslSin(float angle, float dist);
+float oslCos(float angle, float dist);
+void oslSetKeyAutorepeat(int keys, int init, int interval);
+void emuInitGfx(void);
+void emuStartDrawing(void);
+void emuInitGL(void);
+
+extern void *osl_keys, *osl_remotekeys;
+extern int osl_pad, osl_remote;
+#define OSL_KEYMASK_UP 1
+#define OSL_KEYMASK_RIGHT 2
+#define OSL_KEYMASK_DOWN 4
+#define OSL_KEYMASK_LEFT 8
+#define OSL_KEYMASK_R 16
+#define OSL_KEYMASK_L 32
 #endif
 
 #endif

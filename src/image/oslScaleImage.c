@@ -140,6 +140,10 @@ static void horizontalScale(const float rs[], const float gs[], const float bs[]
 	}
 }
 
+static int isValidFormat(int pixelFormat) {
+	return pixelFormat >= OSL_PF_5650 && pixelFormat <= OSL_PF_8BIT;
+}
+
 static int isIndexed(int pixelFormat) {
 	return osl_pixelWidth[pixelFormat] <= 8;
 }
@@ -157,6 +161,15 @@ static void scaleIndices(OSL_IMAGE *dstImg, OSL_IMAGE *srcImg, int newX, int new
 // buffers could not be allocated or dstImg is indexed but srcImg isn't in its format (blended
 // colours have no palette to map to), in which case dstImg is left untouched.
 static int scaleImage(OSL_IMAGE *dstImg, OSL_IMAGE *srcImg, int newX, int newY, int newWidth, int newHeight) {
+	if (!dstImg || !srcImg || newWidth <= 0 || newHeight <= 0 || srcImg->sizeX <= 0 || srcImg->sizeY <= 0) {
+		return 0;
+	}
+	if (!isValidFormat(dstImg->pixelFormat) || !isValidFormat(srcImg->pixelFormat)) {
+		return 0;
+	}
+	if (newX < 0 || newY < 0 || newWidth > (int)dstImg->sizeX - newX || newHeight > (int)dstImg->sizeY - newY) {
+		return 0;
+	}
 	if (isIndexed(dstImg->pixelFormat)) {
 		if (srcImg->pixelFormat != dstImg->pixelFormat) return 0;
 		scaleIndices(dstImg, srcImg, newX, newY, newWidth, newHeight);
@@ -276,7 +289,9 @@ void oslScaleImage(OSL_IMAGE *dstImg, OSL_IMAGE *srcImg, int newX, int newY, int
 }
 
 OSL_IMAGE *oslScaleImageCreate(OSL_IMAGE *img, short newLocation, int newWidth, int newHeight, short newPixelFormat) {
-	if (!img || (isIndexed(newPixelFormat) && newPixelFormat != img->pixelFormat)) {
+	if (!img || newWidth <= 0 || newHeight <= 0 ||
+	    !isValidFormat(newPixelFormat) || !isValidFormat(img->pixelFormat) ||
+	    (isIndexed(newPixelFormat) && newPixelFormat != img->pixelFormat)) {
 		return NULL;
 	}
 

@@ -12,6 +12,10 @@ extern int oslFindColorInPalette(OSL_PALETTE *palette, int paletteSize, OSL_COLO
 }
 
 OSL_IMAGE *oslConvertImageTo(OSL_IMAGE *originalImage, int newLocation, int newFormat) {
+	if (!originalImage || newFormat < OSL_PF_5650 || newFormat > OSL_PF_8BIT ||
+	    originalImage->pixelFormat < OSL_PF_5650 || originalImage->pixelFormat > OSL_PF_8BIT) {
+		return NULL;
+	}
 	int paletteSize = 1 << osl_paletteSizes[newFormat];
 	int width = originalImage->sizeX, height = originalImage->sizeY;
 	OSL_IMAGE *newImage;

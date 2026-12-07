@@ -43,11 +43,14 @@ int oslSini(int angle, int dist) {
 }
 
 int oslGetNextPower2(int val) {
-	int power = 1;
-	while (power < val) {
+	if (val <= 1) {
+		return 1;
+	}
+	unsigned int power = 1;
+	while (power < (unsigned int)val && power < (1u << 30)) {
 		power <<= 1;
 	}
-	return power;
+	return (int)power;
 }
 
 // Align data to the nearest multiple of align
@@ -97,6 +100,10 @@ int oslMeanBenchmarkTestEx(int startend, int slot) {
 	static struct timeval start[OSL_BENCH_SLOTS], end;
 	static int time[OSL_BENCH_SLOTS] = { 0 };
 
+	if (slot < 0 || slot >= OSL_BENCH_SLOTS) {
+		return 0;
+	}
+
 	if (startend == OSL_BENCH_INIT) {
 		val[slot] = 0;
 		time[slot] = 0;
@@ -125,6 +132,10 @@ int oslBenchmarkTestEx(int startend, int slot) {
 	static struct timeval start[OSL_BENCH_SLOTS];
 	static int time[OSL_BENCH_SLOTS] = { 0 };
 
+	if (slot < 0 || slot >= OSL_BENCH_SLOTS) {
+		return 0;
+	}
+
 	if (startend == OSL_BENCH_START) {
 		gettimeofday(&start[slot], NULL);
 	} else if (startend == OSL_BENCH_END) {
@@ -136,7 +147,7 @@ int oslBenchmarkTestEx(int startend, int slot) {
 	return time[slot];
 }
 
-static int osl_exitCbId = 0; // Stores the OSL's standard exit callback ID
+static volatile int osl_exitCbId = -1; // Stores the OSL's standard exit callback ID
 
 void oslQuit() {
 	// Set the quit flag to indicate that the application should terminate
@@ -146,12 +157,13 @@ void oslQuit() {
 	sceKernelDelayThread(500000); // Delay by 500 milliseconds (500000 microseconds)
 
 	// Check if an exit callback is registered
-	if (osl_exitCbId == 0) {
+	int cbid = osl_exitCbId;
+	if (cbid < 0) {
 		// No callback set, proceed to exit the game immediately
 		sceKernelExitGame();
 	} else {
 		// Notify the registered callback that an exit event has occurred
-		sceKernelNotifyCallback(osl_exitCbId, 0);
+		sceKernelNotifyCallback(cbid, 0);
 
 		// Put the current thread to sleep indefinitely until it is explicitly woken up
 		// This prevents further execution and gives control to the exit callback
@@ -182,11 +194,15 @@ int oslStandardPowerCallback(int unknown, int pwrflags, void *common) {
 int oslCallbackThread(SceSize args, void *argp) {
 	int cbid;
 	cbid = sceKernelCreateCallback("exitCallback", oslStandardExitCallback, NULL);
-	sceKernelRegisterExitCallback(cbid);
-	osl_exitCbId = cbid;
+	if (cbid >= 0) {
+		sceKernelRegisterExitCallback(cbid);
+		osl_exitCbId = cbid;
+	}
 
 	cbid = sceKernelCreateCallback("powerCallback", oslStandardPowerCallback, NULL);
-	scePowerRegisterCallback(0, cbid);
+	if (cbid >= 0) {
+		scePowerRegisterCallback(0, cbid);
+	}
 
 	sceKernelSleepThreadCB();
 	return 0;
@@ -231,8 +247,6 @@ void oslVblankInterrupt(int sub, void *parg) {
 int osl_maxFrameskip = 0, osl_vsyncEnabled = 0, osl_frameskip = 0;
 
 void oslInit(int flags) {
-	void *arg = 0;
-
 	osl_keys = &osl_pad;
 	osl_remotekeys = &osl_remote;
 
@@ -254,9 +268,11 @@ void oslInit(int flags) {
 	}
 
 	if (!(flags & OSL_IF_NOVBLANKIRQ)) {
-		sceKernelRegisterSubIntrHandler(PSP_VBLANK_INT, osl_vblInterruptNumber, oslVblankInterrupt, arg);
+		sceKernelRegisterSubIntrHandler(PSP_VBLANK_INT, osl_vblInterruptNumber, oslVblankInterrupt, NULL);
 		sceKernelEnableSubIntr(PSP_VBLANK_INT, osl_vblInterruptNumber);
 	}
+#else
+	(void)flags;
 #endif
 
 	for (int i = 0; i < OSL_BENCH_SLOTS; i++) {

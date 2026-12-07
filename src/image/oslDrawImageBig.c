@@ -71,15 +71,20 @@ void oslDrawImageBig(OSL_IMAGE *img) {
 		flipV = 1;
 	}
 
+	// Avoid divisions by zero on degenerate stretches or empty texture regions
+	if (img->stretchX == 0 || img->stretchY == 0 || offsetX1 == offsetX0 || offsetY1 == offsetY0) {
+		return;
+	}
+
 	xVal = 0.0f;
 	angleRadians = (img->angle * 3.141592653f) / 180.0f;
 
 	// X and Y scaling coefficients
-	xCoeff = uCoeff / ((float)(offsetX1 - offsetX0) / (float)img->stretchX);
-	yCoeff = vCoeff / ((float)(offsetY1 - offsetY0) / (float)img->stretchY);
+	xCoeff = uCoeff / ((offsetX1 - offsetX0) / (float)img->stretchX);
+	yCoeff = vCoeff / ((offsetY1 - offsetY0) / (float)img->stretchY);
 
-	cX = (-img->centerX * img->stretchX) / (int)(offsetX1 - offsetX0);
-	cY = (-img->centerY * img->stretchY) / (int)(offsetY1 - offsetY0);
+	cX = (-img->centerX * img->stretchX) / (offsetX1 - offsetX0);
+	cY = (-img->centerY * img->stretchY) / (offsetY1 - offsetY0);
 
 	// Calculate initial vertical offset
 	nDiff = (int)offsetY0 >= 0 ? (int)offsetY0 % TEXSIZEY_LIMIT : TEXSIZEY_LIMIT + (int)offsetY0 % TEXSIZEY_LIMIT;
@@ -91,9 +96,9 @@ void oslDrawImageBig(OSL_IMAGE *img) {
 	// Adjust coefficients for flipping
 	if (flipV) {
 		cY += img->stretchY;
-		tmpY = cY - ((vLimit - vVal) * img->stretchY) / (int)(offsetY1 - offsetY0);
+		tmpY = cY - ((vLimit - vVal) * img->stretchY) / (offsetY1 - offsetY0);
 	} else {
-		tmpY = cY + ((vLimit - vVal) * img->stretchY) / (int)(offsetY1 - offsetY0);
+		tmpY = cY + ((vLimit - vVal) * img->stretchY) / (offsetY1 - offsetY0);
 	}
 
 	if (flipH) xCoeff = -xCoeff;

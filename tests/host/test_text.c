@@ -76,18 +76,53 @@ void sceKernelDcacheWritebackInvalidateRange(const void *p, unsigned int size) {
 	(void)p; (void)size;
 }
 
+static int enableFontAlloc = 0;
+
 OSL_IMAGE *oslCreateImage(int larg, int haut, short location, short pixelFormat) {
-	(void)larg; (void)haut; (void)location; (void)pixelFormat;
-	return NULL;
+	if (!enableFontAlloc) {
+		(void)larg; (void)haut; (void)location; (void)pixelFormat;
+		return NULL;
+	}
+	OSL_IMAGE *img = calloc(1, sizeof(*img));
+	if (!img) return NULL;
+	img->sizeX = img->realSizeX = img->sysSizeX = larg;
+	img->sizeY = img->realSizeY = img->sysSizeY = haut;
+	img->location = location;
+	img->pixelFormat = pixelFormat;
+	img->totalSize = (larg * osl_pixelWidth[pixelFormat] >> 3) * haut;
+	img->data = calloc(1, img->totalSize > 0 ? (size_t)img->totalSize : 1);
+	if (!img->data) {
+		free(img);
+		return NULL;
+	}
+	return img;
 }
 
 void oslDeleteImage(OSL_IMAGE *img) {
-	(void)img;
+	if (!img) return;
+	if (img->palette) {
+		free(img->palette->data);
+		free(img->palette);
+	}
+	free(img->data);
+	free(img);
 }
 
 OSL_PALETTE *oslCreatePalette(int nElements, short pixelFormat) {
-	(void)nElements; (void)pixelFormat;
-	return NULL;
+	if (!enableFontAlloc) {
+		(void)nElements; (void)pixelFormat;
+		return NULL;
+	}
+	OSL_PALETTE *pal = calloc(1, sizeof(*pal));
+	if (!pal) return NULL;
+	pal->nElements = nElements;
+	pal->pixelFormat = pixelFormat;
+	pal->data = calloc(1, (size_t)((nElements * osl_pixelWidth[pixelFormat]) >> 3));
+	if (!pal->data) {
+		free(pal);
+		return NULL;
+	}
+	return pal;
 }
 
 int oslBlendColor(OSL_COLOR color) {
@@ -492,6 +527,80 @@ static void intraFontReplacesAlternate(void) {
 	CHECK_EQ(intraLiveCount, 0);
 }
 
+static void oftLoaderValidation(void) {
+	VirtualFileInit();
+	enableFontAlloc = 1;
+
+	// Minimal valid 1-bit OFT file with a 5-character filename ("a.oft")
+	const int lineWidth = 1, charHeight = 8;
+	const size_t dataSize = (size_t)lineWidth * (size_t)charHeight * 256u;
+	size_t fileSize = sizeof(OSL_FONT_FORMAT_HEADER) + dataSize;
+	unsigned char *buf = calloc(1, fileSize);
+	CHECK(buf != NULL);
+	if (buf) {
+		OSL_FONT_FORMAT_HEADER hdr;
+		memset(&hdr, 0, sizeof(hdr));
+		memcpy(hdr.strVersion, "OSLFont v01", 12);
+		hdr.pixelFormat = 1;
+		hdr.variableWidth = 0;
+		hdr.charWidth = 8;
+		hdr.charHeight = charHeight;
+		hdr.lineWidth = lineWidth;
+		hdr.addedSpace = 0;
+		hdr.paletteCount = 0;
+		memcpy(buf, &hdr, sizeof(hdr));
+
+		OSL_VIRTUALFILENAME vfShort = { "a.oft", buf, (int)fileSize, &VF_MEMORY };
+		oslAddVirtualFileList(&vfShort, 1);
+		OSL_FONT *font = oslLoadFontFile("a.oft");
+		CHECK(font != NULL);
+		oslDeleteFont(font);
+		oslRemoveVirtualFileList(&vfShort, 1);
+
+		// Truncated glyph data must be rejected rather than reading partial uninitialized memory
+		OSL_VIRTUALFILENAME vfTrunc = { "trunc.oft", buf, (int)(sizeof(hdr) + 16), &VF_MEMORY };
+		oslAddVirtualFileList(&vfTrunc, 1);
+		CHECK(oslLoadFontFile("trunc.oft") == NULL);
+		oslRemoveVirtualFileList(&vfTrunc, 1);
+
+		// Overflowing lineWidth * charHeight * 256 must be rejected
+		hdr.lineWidth = 0x1000000;
+		hdr.charHeight = 16;
+		memcpy(buf, &hdr, sizeof(hdr));
+		OSL_VIRTUALFILENAME vfOverflow = { "over.oft", buf, (int)sizeof(hdr), &VF_MEMORY };
+		oslAddVirtualFileList(&vfOverflow, 1);
+		CHECK(oslLoadFontFile("over.oft") == NULL);
+		oslRemoveVirtualFileList(&vfOverflow, 1);
+
+		// Non-positive dimensions must be rejected
+		hdr.lineWidth = 1;
+		hdr.charHeight = 0;
+		memcpy(buf, &hdr, sizeof(hdr));
+		OSL_VIRTUALFILENAME vfZero = { "zero.oft", buf, (int)sizeof(hdr), &VF_MEMORY };
+		oslAddVirtualFileList(&vfZero, 1);
+		CHECK(oslLoadFontFile("zero.oft") == NULL);
+		oslRemoveVirtualFileList(&vfZero, 1);
+
+		// Direct oslLoadFont with paletteCount > 0 and paletteData == NULL must not dereference NULL
+		OSL_FONTINFO fi;
+		memset(&fi, 0, sizeof(fi));
+		fi.pixelFormat = 1;
+		fi.charWidth = 8;
+		fi.charHeight = charHeight;
+		fi.lineWidth = lineWidth;
+		fi.fontdata = buf + sizeof(hdr);
+		fi.paletteCount = 4;
+		fi.paletteData = NULL;
+		OSL_FONT *nullPalFont = oslLoadFont(&fi);
+		CHECK(nullPalFont != NULL);
+		oslDeleteFont(nullPalFont);
+
+		free(buf);
+	}
+
+	enableFontAlloc = 0;
+}
+
 int main(int argc, char **argv) {
 	const char *only = (argc > 1) ? argv[1] : NULL;
 	if (!only || !strcmp(only, "words"))
@@ -504,5 +613,7 @@ int main(int argc, char **argv) {
 		intraFontReplacesAlternate();
 	if (!only || !strcmp(only, "intrafont"))
 		intraFontRejectsNullInputs();
+	if (!only || !strcmp(only, "oft"))
+		oftLoaderValidation();
 	return TEST_RESULT();
 }

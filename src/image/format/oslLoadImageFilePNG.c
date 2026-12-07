@@ -1,4 +1,5 @@
-#include "../../oslib.h"
+#include "oslib.h"
+#include <limits.h>
 #include <png.h>
 #include <pngconf.h>
 #include <zlib.h>
@@ -7,7 +8,9 @@
 // Read / Write PNG
 void oslPngReadFn(png_structp png_ptr, png_bytep data, png_size_t length) {
 	VIRTUAL_FILE *f = (VIRTUAL_FILE *)png_get_io_ptr(png_ptr);
-	VirtualFileRead(data, length, 1, f);
+	if (length > (png_size_t)INT_MAX || VirtualFileRead(data, 1, length, f) != (int)length) {
+		png_error(png_ptr, "Read error");
+	}
 }
 
 void oslPngFlushFn(png_structp png_ptr) {
@@ -21,10 +24,12 @@ OSL_IMAGE *oslLoadImageFilePNG(char *filename, int location, int volatile pixelF
 	enum { nSigSize = 8, nIhdrTag = nSigSize + 4, nColourType = nIhdrTag + 4 + 4 + 4 + 1 };
 	u8 header[nColourType + 1];
 	OSL_IMAGE * volatile img = NULL;
-	VIRTUAL_FILE *f;
+	VIRTUAL_FILE *f = NULL;
 	// We only keep the location bits
 	int imgLocation = location & OSL_LOCATION_MASK;
 	int i;
+
+	if (pixelFormat < OSL_PF_5650 || pixelFormat > OSL_PF_8BIT) goto error;
 
 	f = VirtualFileOpen((void *)filename, 0, VF_AUTO, VF_O_READ);
 	if (!f) goto error;
@@ -156,17 +161,22 @@ OSL_IMAGE *oslLoadImageFilePNG(char *filename, int location, int volatile pixelF
 					// Last pixel for this byte
 					if (x % color_per_entry == color_per_entry - 1) pRow++;
 					if (img->palette) {
+						if (pixel_value >= img->palette->nElements) {
+							pixel_value = 0;
+						}
 						r = ((u32 *)img->palette->data)[pixel_value] & 0xff;
 						g = (((u32 *)img->palette->data)[pixel_value] >> 8) & 0xff;
 						b = (((u32 *)img->palette->data)[pixel_value] >> 16) & 0xff;
 						a = (((u32 *)img->palette->data)[pixel_value] >> 24) & 0xff;
-					} else {
+					} else if (palette && pixel_value < num_palette) {
 						// No OSL palette (32-bit, converted later): the same tRNS and colour key
 						b = palette[pixel_value].blue;
 						g = palette[pixel_value].green;
 						r = palette[pixel_value].red;
 						a = pixel_value < num_trans ? trans_alpha[pixel_value] : 0xff;
 						if (osl_colorKeyEnabled && RGBA(r, g, b, 0) == (osl_colorKeyValue & 0x00ffffff)) a = 0;
+					} else {
+						pixel_value = 0;
 					}
 					break;
 				}
