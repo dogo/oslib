@@ -69,6 +69,7 @@ void oslSwizzleImage(OSL_IMAGE *img) {
 	// Allocate a temporary block of memory for swizzling
 	void *block = malloc(img->totalSize);
 	if (block) {
+		oslUncacheImageData(img);
 		memcpy(block, img->data, img->totalSize);
 		oslSwizzleTexture((u8 *)img->data, (u8 *)block, (img->realSizeX * osl_pixelWidth[img->pixelFormat]) >> 3, img->realSizeY);
 		free(block);
@@ -87,12 +88,14 @@ void oslSwizzleImageTo(OSL_IMAGE *imgDst, OSL_IMAGE *imgSrc) {
 		return;
 	}
 
-	// Validate that both images have the same pixel format and size
-	if (imgSrc->pixelFormat != imgDst->pixelFormat || imgSrc->totalSize != imgDst->totalSize) {
+	// Validate that both images have the same pixel format and dimensions
+	if (imgSrc->pixelFormat != imgDst->pixelFormat || imgSrc->totalSize != imgDst->totalSize ||
+	    imgSrc->realSizeX != imgDst->realSizeX || imgSrc->realSizeY != imgDst->realSizeY) {
 		oslFatalError("oslSwizzleImageTo: Both images must have the same size and pixel format!");
 		return;
 	}
 
+	oslUncacheImageData(imgSrc);
 	oslSwizzleTexture((u8 *)imgDst->data, (u8 *)imgSrc->data, (imgSrc->realSizeX * osl_pixelWidth[imgSrc->pixelFormat]) >> 3, imgSrc->realSizeY);
 	oslUncacheImageData(imgDst);
 	oslImageIsSwizzledSet(imgDst, 1);

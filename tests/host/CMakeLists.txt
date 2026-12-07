@@ -56,6 +56,34 @@ target_compile_definitions(test_dialogs PRIVATE OSL_TEST_DIALOGS malloc=osl_test
 osl_host_test(test_vfpu vfpu.c)
 target_link_libraries(test_vfpu PRIVATE m)
 
+osl_host_test(test_image_core
+	image.c
+	palette.c
+	image/oslSwizzleImage.c
+	image/oslUnswizzleImage.c
+	image/oslScaleImage.c
+	image/oslConvertImageTo.c
+	image/oslDrawImageBig.c
+	oslib.c
+	oslHandleLoadNoFailError.c
+)
+target_compile_definitions(test_image_core PRIVATE OSL_TEST_IMAGE_CORE)
+target_link_libraries(test_image_core PRIVATE m)
+
+find_package(PNG QUIET)
+if(PNG_FOUND)
+	osl_host_test(test_png
+		image/format/oslLoadImageFilePNG.c
+		image.c
+		palette.c
+		image/oslConvertImageTo.c
+		vfile/VirtualFile.c
+		vfile/vfsFile.c
+	)
+	target_compile_definitions(test_png PRIVATE OSL_TEST_IMAGE_CORE)
+	target_link_libraries(test_png PRIVATE PNG::PNG)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib/dgif_lib.c")
 	set(GIFLIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/giflib")
 	set(GIFLIB_HOST_SRCS

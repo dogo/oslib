@@ -1,10 +1,16 @@
 #include "oslib.h"
+#include <limits.h>
 
 /*
     PALETTE
  */
 
 OSL_PALETTE *oslCreatePaletteEx(int size, int location, short pixelFormat) {
+	if (size <= 0 || size > SHRT_MAX || pixelFormat < OSL_PF_5650 || pixelFormat > OSL_PF_8888) {
+		return NULL;
+	}
+
+	size_t byteSize = ((size_t)size * (size_t)osl_pixelWidth[pixelFormat]) >> 3;
 	OSL_PALETTE *p = (OSL_PALETTE *)malloc(sizeof(OSL_PALETTE));
 	if (!p) return NULL;
 
@@ -13,9 +19,9 @@ OSL_PALETTE *oslCreatePaletteEx(int size, int location, short pixelFormat) {
 	p->location = location;
 
 	if (location == OSL_IN_RAM) {
-		p->data = memalign(16, (size * osl_pixelWidth[pixelFormat]) >> 3);
+		p->data = memalign(16, byteSize);
 	} else if (location == OSL_IN_VRAM) {
-		p->data = oslVramMgrAllocBlock((size * osl_pixelWidth[pixelFormat]) >> 3);
+		p->data = oslVramMgrAllocBlock((int)byteSize);
 	} else {
 		p->data = NULL;
 	}
@@ -26,7 +32,7 @@ OSL_PALETTE *oslCreatePaletteEx(int size, int location, short pixelFormat) {
 		return NULL;
 	}
 
-	memset(p->data, 0, (size * osl_pixelWidth[pixelFormat]) >> 3);
+	memset(p->data, 0, byteSize);
 	return p;
 }
 
@@ -66,6 +72,10 @@ void oslUncachePalette(OSL_PALETTE *pal) {
 
 int oslGetPaletteColor(OSL_PALETTE *p, int index) {
 	u32 value = 0;
+	if (!p || !p->data || index < 0 || index >= p->nElements ||
+	    p->pixelFormat < OSL_PF_5650 || p->pixelFormat > OSL_PF_8888) {
+		return 0;
+	}
 	if (osl_pixelWidth[p->pixelFormat] == 32) {
 		value = ((u32 *)p->data)[index];
 	} else if (osl_pixelWidth[p->pixelFormat] == 16) {

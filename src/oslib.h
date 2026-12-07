@@ -395,7 +395,7 @@ extern int oslSyncFrameEx(int frameskip, int max_frameskip, int vsync);
  * @param framerate Desired framerate.
  */
 static inline void oslSetFramerate(int framerate) {
-	if (framerate <= 60)
+	if (framerate >= 1 && framerate <= 60)
 		osl_currentFrameRate = framerate;
 }
 

@@ -1,4 +1,5 @@
 #include "oslib.h"
+#include <stdint.h>
 
 static u32 __ramAvailableMaxLinear(void) {
 	// Blocks of 1 MB
@@ -7,6 +8,10 @@ static u32 __ramAvailableMaxLinear(void) {
 	u8 *ram;
 
 	while (sizeBlock) {
+		if (size > UINT32_MAX - sizeBlock) {
+			sizeBlock >>= 1;
+			continue;
+		}
 		// Increment size
 		size += sizeBlock;
 

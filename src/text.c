@@ -385,13 +385,13 @@ OSL_FONT *oslLoadFont(OSL_FONTINFO *fi) {
 	}
 
 	// Initialize palette data
-	if (fi->paletteCount) {
+	if (fi->paletteCount && fi->paletteData) {
 		for (i = 0; i < oslMin(fi->paletteCount, font->img->palette->nElements); i++) {
-			((unsigned long *)font->img->palette->data)[i] = fi->paletteData[i];
+			((u32 *)font->img->palette->data)[i] = (u32)fi->paletteData[i];
 		}
 	} else {
-		((unsigned long *)font->img->palette->data)[0] = RGBA(255, 255, 255, 0);
-		((unsigned long *)font->img->palette->data)[1] = RGBA(255, 255, 255, 255);
+		((u32 *)font->img->palette->data)[0] = RGBA(255, 255, 255, 0);
+		((u32 *)font->img->palette->data)[1] = RGBA(255, 255, 255, 255);
 	}
 
 	// Invalidate the palette cache
@@ -515,25 +515,34 @@ OSL_FONT *oslLoadFontFile(const char *filename) {
 	VIRTUAL_FILE *f;
 	OSL_FONT *font = NULL;
 	unsigned char tcTaillesCar[256], *tcCaracteres = NULL;
-	const int FILENAME_MIN_LEN = 6;
 
-	// Check if the filename is long enough
-	if (strlen(filename) < FILENAME_MIN_LEN) {
+	if (!filename || filename[0] == '\0') {
 		oslHandleLoadNoFailError(filename);
 		return NULL;
 	}
 
-	const char *start = filename + (strlen(filename) - 4);
-	const char *bwfon = filename + (strlen(filename) - 6);
+	size_t len = strlen(filename);
+	int isIntraFont = 0;
+	if (len >= 4) {
+		const char *ext4 = filename + (len - 4);
+		if (!strncmp(ext4, ".pgf", 4) || !strncmp(ext4, ".PGF", 4)) {
+			isIntraFont = 1;
+		}
+	}
+	if (!isIntraFont && len >= 6) {
+		const char *ext6 = filename + (len - 6);
+		if (!strncmp(ext6, ".bwfon", 6) || !strncmp(ext6, ".BWFON", 6)) {
+			isIntraFont = 1;
+		}
+	}
 
-	if (!strncmp(start, ".pgf", 4) || !strncmp(start, ".PGF", 4) ||
-	    !strncmp(bwfon, ".bwfon", 6) || !strncmp(bwfon, ".BWFON", 6)) {
+	if (isIntraFont) {
 		font = oslLoadIntraFontFile(filename, intra_options);
 	} else {
 		f = VirtualFileOpen((void *)filename, 0, VF_AUTO, VF_O_READ);
 		if (f) {
 			// Read font header
-			if (VirtualFileRead(&fh, sizeof(fh), 1, f) == 0) {
+			if (VirtualFileRead(&fh, sizeof(fh), 1, f) != (int)sizeof(fh)) {
 				VirtualFileClose(f);
 				oslHandleLoadNoFailError(filename);
 				return NULL;
@@ -541,15 +550,16 @@ OSL_FONT *oslLoadFontFile(const char *filename) {
 			// Verify header
 			if (!strcmp(fh.strVersion, "OSLFont v01")) {
 				fi.pixelFormat = fh.pixelFormat;
-				// Verify pixel format
-				if (fh.pixelFormat < 1 || fh.pixelFormat > 4) {
+				// Verify pixel format and dimensions
+				if (fh.pixelFormat < 1 || fh.pixelFormat > 4 ||
+				    fh.charWidth < 0 || fh.charHeight <= 0 || fh.lineWidth <= 0) {
 					VirtualFileClose(f);
 					oslHandleLoadNoFailError(filename);
 					return NULL;
 				}
 
 				if (fh.variableWidth) {
-					if (VirtualFileRead(tcTaillesCar, 256 * sizeof(unsigned char), 1, f) == 0) {
+					if (VirtualFileRead(tcTaillesCar, 256 * sizeof(unsigned char), 1, f) != 256) {
 						VirtualFileClose(f);
 						oslHandleLoadNoFailError(filename);
 						return NULL;
@@ -564,8 +574,16 @@ OSL_FONT *oslLoadFontFile(const char *filename) {
 				fi.lineWidth = fh.lineWidth;
 				fi.addedSpace = fh.addedSpace;
 
+				u64 dataSize64 = (u64)fh.lineWidth * (u64)fi.charHeight * 256u;
+				if (dataSize64 == 0 || dataSize64 > (u64)INT_MAX) {
+					VirtualFileClose(f);
+					oslHandleLoadNoFailError(filename);
+					return NULL;
+				}
+				size_t dataSize = (size_t)dataSize64;
+
 				// Allocate memory for character data
-				tcCaracteres = (unsigned char *)malloc(fh.lineWidth * fi.charHeight * 256);
+				tcCaracteres = (unsigned char *)malloc(dataSize);
 				if (!tcCaracteres) {
 					VirtualFileClose(f);
 					oslHandleLoadNoFailError(filename);
@@ -573,20 +591,24 @@ OSL_FONT *oslLoadFontFile(const char *filename) {
 				}
 
 				// Read character data
-				if (VirtualFileRead(tcCaracteres, fh.lineWidth * fi.charHeight * 256, 1, f) > 0) {
+				if (VirtualFileRead(tcCaracteres, dataSize, 1, f) == (int)dataSize) {
 					fi.fontdata = tcCaracteres;
 					fi.paletteCount = fh.paletteCount;
 					fi.paletteData = NULL;
 
-					// Check for palette data
+					// Check for palette data (32-bit entries on disk)
 					if (fi.paletteCount > 0) {
-						fi.paletteData = (unsigned long *)malloc(fi.paletteCount * sizeof(unsigned long));
-						if (fi.paletteData) {
-							// Read palette entries
-							if (VirtualFileRead(fi.paletteData, fi.paletteCount * sizeof(unsigned long), 1, f) == 0) {
-								fi.paletteCount = 0;
-								free(fi.paletteData);
-								fi.paletteData = NULL;
+						size_t palDiskBytes = (size_t)fi.paletteCount * sizeof(u32);
+						fi.paletteData = (unsigned long *)malloc((size_t)fi.paletteCount * sizeof(unsigned long));
+						if (!fi.paletteData ||
+						    VirtualFileRead(fi.paletteData, palDiskBytes, 1, f) != (int)palDiskBytes) {
+							fi.paletteCount = 0;
+							free(fi.paletteData);
+							fi.paletteData = NULL;
+						} else if (sizeof(unsigned long) != sizeof(u32)) {
+							const u32 *src = (const u32 *)fi.paletteData;
+							for (int i = fi.paletteCount - 1; i >= 0; i--) {
+								fi.paletteData[i] = src[i];
 							}
 						}
 					}

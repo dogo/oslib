@@ -122,7 +122,7 @@ const unsigned long __osl_logo_etoile_data[] = {
     Shifts the red value to the alpha channel to create transparency based on the text.
  */
 static void shiftLogoPixels(OSL_IMAGE *img) {
-	unsigned long *data = (unsigned long *)img->data;
+	u32 *data = (u32 *)img->data;
 	for (int i = 0; i < (img->totalSize >> 2); i++) {
 		*data = (*data) << 24;
 		data++;
@@ -163,10 +163,10 @@ static OSL_IMAGE *createLogoBackgroundImage() {
     Creates a rotating color palette for the logo.
  */
 static void createRotatingPalette(OSL_IMAGE *img, int angle) {
-	unsigned long *palette = (unsigned long *)img->palette->data;
+	u32 *palette = (u32 *)img->palette->data;
 	int colorValue;
 
-	for (int i = 0; i < 239; i++) {
+	for (int i = 0; i < WIDTH / 2; i++) {
 		angle = angle % (256 * 6);
 		if (angle < 0) angle += 256 * 6;
 		colorValue = angle & 255;
@@ -213,7 +213,10 @@ int oslShowSplashScreen1() {
 	oslAddVirtualFileList((OSL_VIRTUALFILENAME *)__osl_logo_ram_files, oslNumberof(__osl_logo_ram_files));
 
 	textImage = oslLoadImageFile("ram:/logo/texte.png", OSL_IN_VRAM | OSL_UNSWIZZLED, OSL_PF_8888);
-	if (!textImage) return 0;
+	if (!textImage) {
+		oslRemoveVirtualFileList((OSL_VIRTUALFILENAME *)__osl_logo_ram_files, oslNumberof(__osl_logo_ram_files));
+		return 0;
+	}
 
 	shiftLogoPixels(textImage);
 
@@ -231,17 +234,19 @@ int oslShowSplashScreen1() {
 	background = createLogoBackgroundImage();
 	if (!background) {
 		oslDeleteImage(textImage);
+		oslRemoveVirtualFileList((OSL_VIRTUALFILENAME *)__osl_logo_ram_files, oslNumberof(__osl_logo_ram_files));
 		return 0;
 	}
 
 	oslSetTransparentColor(RGB(255, 0, 254));
 	starImage = oslLoadImageFile("ram:/logo/etoile.png", OSL_IN_RAM, OSL_PF_5551);
+	oslDisableTransparentColor();
 	if (!starImage) {
 		oslDeleteImage(textImage);
 		oslDeleteImage(background);
+		oslRemoveVirtualFileList((OSL_VIRTUALFILENAME *)__osl_logo_ram_files, oslNumberof(__osl_logo_ram_files));
 		return 0;
 	}
-	oslDisableTransparentColor();
 
 	textImage->centerX = textImage->sizeX / 2;
 	textImage->centerY = textImage->sizeY / 2;
@@ -341,7 +346,7 @@ int oslShowSplashScreen1() {
 			val = frame - 140;
 			angle = (val * 5) % 360;
 
-			if (angle >= 200 && angle <= 340) {
+			if (angle >= 200 && angle <= 340 && starCount < 100) {
 				starX[starCount] = WIDTH / 2 + oslCos(angle, 120);
 				starY[starCount] = HEIGHT / 2 - oslSin(angle, 50);
 				starCount++;

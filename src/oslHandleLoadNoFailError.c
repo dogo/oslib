@@ -10,7 +10,9 @@ void osl_noFailDefaultCallback(const char *filename, u32 reserved) {
 void oslHandleLoadNoFailError(const char *filename) {
 	// Check if error trapping is enabled (bitwise AND with 1)
 	if (osl_noFail & 1) {
-		osl_noFailCallback(filename, 0);
+		if (osl_noFailCallback) {
+			osl_noFailCallback(filename, 0);
+		}
 
 		// Check if the application should quit after displaying the error
 		// (bitwise AND with 2, if not set, proceed to quit)

@@ -343,11 +343,15 @@ OSL_IMAGE *oslCreateImageTileSize(OSL_IMAGE *img, int offsetX0, int offsetY0, in
 }
 
 void oslSetImageFrame(OSL_IMAGE *img, int frame) {
-	u32 framesPerLine = img->sizeX / img->frameSizeX;
-	u32 line = frame / framesPerLine;
+	if (!img || img->frameSizeX <= 0 || img->frameSizeY <= 0)
+		return;
+	u32 framesPerLine = (u32)img->sizeX / (u32)img->frameSizeX;
+	if (framesPerLine == 0)
+		return;
+	u32 line = (u32)frame / framesPerLine;
 
-	img->offsetX0 = (frame - line * framesPerLine) * img->frameSizeX;
-	img->offsetY0 = line * img->frameSizeY;
+	img->offsetX0 = (frame - (int)(line * framesPerLine)) * img->frameSizeX;
+	img->offsetY0 = (int)line * img->frameSizeY;
 	img->offsetX1 = img->offsetX0 + img->frameSizeX;
 	img->offsetY1 = img->offsetY0 + img->frameSizeY;
 	img->stretchX = img->frameSizeX;
