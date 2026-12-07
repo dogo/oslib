@@ -70,6 +70,9 @@ extern int oslOskIsActiveEx(OSL_KEYBOARD *kbd);
 /**
  * @brief Deactivates the on-screen keyboard.
  *
+ * Has no effect while the firmware OSK dialog is running (wait until oslGetOskStatus()
+ * returns PSP_UTILITY_DIALOG_NONE).
+ *
  * @param kbd Pointer to the OSL_KEYBOARD structure.
  */
 extern void oslDeActivateOskEx(OSL_KEYBOARD *kbd);

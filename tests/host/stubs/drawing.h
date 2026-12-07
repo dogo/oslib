@@ -93,6 +93,23 @@ void oslFlushDataCache(void);
 void oslDrawFillRect(int x0, int y0, int x1, int y1, OSL_COLOR color);
 void oslCls(void);
 
+#ifdef OSL_TEST_DIALOGS
+#define GU_DIRECT 0
+#define OSL_FX_RGBA 0
+extern unsigned int *osl_list;
+extern OSL_IMAGE osl_defaultBufferImage;
+#define OSL_DEFAULT_BUFFER (&osl_defaultBufferImage)
+
+int sceGuFinish(void);
+int sceGuSync(int mode, int what);
+void sceGuStart(int mode, void *list);
+void oslSetAlpha(u32 mode, u32 coeff);
+void oslStartDrawing(void);
+void oslEndDrawing(void);
+void oslCopyImageTo(OSL_IMAGE *dst, OSL_IMAGE *src);
+void oslClearScreen(int color);
+#endif
+
 #ifdef OSL_TEST_MESSAGEBOX
 extern OSL_IMAGE osl_secondaryBufferImage;
 extern int osl_ditheringEnabled, osl_isDrawingStarted;

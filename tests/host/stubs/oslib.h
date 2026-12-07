@@ -27,6 +27,17 @@ typedef uint32_t u32;
 #include "bgm.h"
 #include "text.h"
 
+#ifdef OSL_TEST_DIALOGS
+#include <psputility.h>
+#include "browser.h"
+#include "osk.h"
+#include "dialog.h"
+void oslDrawSaveLoad(void);
+int oslGetLoadSaveStatus(void);
+int oslSyncFrameEx(int frameskip, int max_frameskip, int vsync);
+void oslEndFrame(void);
+#endif
+
 void oslHandleLoadNoFailError(const char *filename);
 extern int osl_quit;
 #ifdef OSL_TEST_MESSAGEBOX
