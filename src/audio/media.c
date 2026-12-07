@@ -1,4 +1,5 @@
 #include "oslib.h"
+#include <limits.h>
 #include <pspaudiocodec.h>
 #include <pspsdk.h>
 #include <pspmpeg.h>
@@ -131,79 +132,91 @@ void initME() {
 // ID3 Tag and MP3 Frame Handling
 //
 
-int GetID3TagSize(char *fname) {
-	SceUID fd;
-	char header[10];
-	int size = 0;
+static u32 parseSynchsafeTagSize(const unsigned char header[10]) {
+	u32 size = 0;
+	for (int i = 6; i < 10; i++) {
+		size = (size << 7) | (header[i] & 0x7fu);
+	}
+	return size + ((header[5] & 0x10u) ? 20u : 10u);
+}
 
-	fd = sceIoOpen(fname, PSP_O_RDONLY, 0777);
-	if (fd < 0) {
+int GetID3TagSize(char *fname) {
+	unsigned char header[10];
+
+	if (!fname) {
 		return 0;
 	}
-
-	sceIoRead(fd, header, sizeof(header));
-	sceIoClose(fd);
-
-	if (!strncmp(header, "ea3", 3) || !strncmp(header, "EA3", 3) || !strncmp(header, "ID3", 3)) {
-		size = header[6];
-		size = (size << 7) | header[7];
-		size = (size << 7) | header[8];
-		size = (size << 7) | header[9];
-		size += 10;
-		if (header[5] & 0x10) {
-			size += 10;
-		}
+	VIRTUAL_FILE *fd = VirtualFileOpen(fname, 0, VF_AUTO, VF_O_READ);
+	if (!fd) {
+		return 0;
 	}
-	return size;
+	int size = VirtualFileRead(header, sizeof(header), 1, fd);
+	VirtualFileClose(fd);
+	if (size == sizeof(header) &&
+	    (!memcmp(header, "ID3", 3) || !memcmp(header, "ea3", 3) || !memcmp(header, "EA3", 3))) {
+		return (int)parseSynchsafeTagSize(header);
+	}
+	return 0;
 }
 
 int SeekNextFrameMP3(VIRTUAL_FILE *fd) {
-	int offset = 0;
 	unsigned char buf[1024];
-	unsigned char *pBuffer;
-	int size = 0;
-	int i;
 
-	VirtualFileSeek(fd, 0, PSP_SEEK_CUR);
-	offset = VirtualFileTell(fd);
-	VirtualFileRead(buf, sizeof(buf), 1, fd);
-
-	if (!strncmp((char *)buf, "ID3", 3) || !strncmp((char *)buf, "ea3", 3)) {
-		size = buf[6];
-		size = (size << 7) | buf[7];
-		size = (size << 7) | buf[8];
-		size = (size << 7) | buf[9];
-		size += 10;
-		if (buf[5] & 0x10) {
-			size += 10;
+	if (!fd) {
+		return INVALID_FRAME;
+	}
+	int offset = VirtualFileTell(fd);
+	if (offset < 0) {
+		return INVALID_FRAME;
+	}
+	int size = VirtualFileRead(buf, sizeof(buf), 1, fd);
+	if (size <= 2) {
+		return INVALID_FRAME;
+	}
+	if (size >= 10 && (!memcmp(buf, "ID3", 3) || !memcmp(buf, "ea3", 3))) {
+		u32 tagSize = parseSynchsafeTagSize(buf);
+		if (tagSize > (u32)(INT_MAX - offset)) {
+			return INVALID_FRAME;
 		}
+		offset += (int)tagSize;
 	}
 
-	VirtualFileSeek(fd, offset, PSP_SEEK_SET); // now seek for a sync
-
-	while (1) {
-		VirtualFileSeek(fd, 0, PSP_SEEK_CUR);
-		offset = VirtualFileTell(fd);
+	VirtualFileSeek(fd, offset, PSP_SEEK_SET);
+	while (VirtualFileTell(fd) == offset) {
 		size = VirtualFileRead(buf, sizeof(buf), 1, fd);
-		if (size <= 2) return INVALID_FRAME;
+		if (size <= 2) {
+			return INVALID_FRAME;
+		}
 
-		if (!strncmp((char *)buf, "EA3", 3)) { // oma mp3 files have non-safe ints in the EA3 header
-			VirtualFileSeek(fd, (buf[4] << 8) + buf[5], PSP_SEEK_CUR);
+		if (size >= 6 && !memcmp(buf, "EA3", 3)) {
+			// OMA stores the EA3 header length as a big-endian integer.
+			int ea3Size = ((u32)buf[4] << 8) | buf[5];
+			if (ea3Size == 0 || ea3Size > INT_MAX - offset) {
+				return INVALID_FRAME;
+			}
+			offset += ea3Size;
+			VirtualFileSeek(fd, offset, PSP_SEEK_SET);
 			continue;
 		}
 
-		pBuffer = buf;
-		for (i = 0; i + 1 < size; i++) {
-			// if this is a valid frame sync (0xe0 is for mpeg version 2.5,2+1)
-			if ((pBuffer[i] == 0xff) && ((pBuffer[i + 1] & 0xE0) == 0xE0)) {
+		for (int i = 0; i + 1 < size; i++) {
+			if (buf[i] == 0xff && (buf[i + 1] & 0xe0) == 0xe0) {
+				if (i > INT_MAX - offset) {
+					return INVALID_FRAME;
+				}
 				offset += i;
 				VirtualFileSeek(fd, offset, PSP_SEEK_SET);
-				return offset;
+				return VirtualFileTell(fd) == offset ? offset : INVALID_FRAME;
 			}
 		}
-		// go back two bytes to catch any syncs that on the boundary
+		// Keep two bytes of overlap to catch syncs at the chunk boundary.
+		if (size - 2 > INT_MAX - offset) {
+			return INVALID_FRAME;
+		}
+		offset += size - 2;
 		VirtualFileSeek(fd, -2, PSP_SEEK_CUR);
 	}
+	return INVALID_FRAME;
 }
 
 //

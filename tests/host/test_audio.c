@@ -845,14 +845,15 @@ static void threadBufferAllocFails(void) {
 // threads OSLib creates have no current directory) and after a chdir. A virtual file keeps its
 // name, a path whose absolute form doesn't fit (256 bytes) stays as given.
 static void streamsRememberAbsolutePaths(void) {
-	char home[4096], tmp[] = "/tmp/osltestXXXXXX", expect[4096];
+	char home[4096], tmp[] = "/tmp/osltestXXXXXX", realTmp[4096], expect[sizeof(realTmp) + 320];
 	CHECK(getcwd(home, sizeof(home)) != NULL);
 	CHECK(mkdtemp(tmp) != NULL);
 	CHECK_EQ(chdir(tmp), 0);
+	CHECK(getcwd(realTmp, sizeof(realTmp)) != NULL);
 	const char *wav = writeTestWav();
 	rename(wav, "a.wav");
 	OSL_SOUND *s = oslLoadSoundFileWAV("a.wav", OSL_FMT_STREAM);
-	snprintf(expect, sizeof(expect), "%s/a.wav", tmp);
+	snprintf(expect, sizeof(expect), "%s/a.wav", realTmp);
 	CHECK(s && !strcmp(s->filename, expect));
 	oslDeleteSound(s);
 
@@ -875,7 +876,7 @@ static void streamsRememberAbsolutePaths(void) {
 	mkdir(dir, 0700);
 	rename("a.wav", name);
 	s = oslLoadSoundFileWAV(name, OSL_FMT_STREAM);
-	snprintf(expect, sizeof(expect), "%s/%s", tmp, name);
+	snprintf(expect, sizeof(expect), "%s/%s", realTmp, name);
 	CHECK(s && !strcmp(s->filename, expect));
 
 	// The file is reopened by its absolute path after a chdir elsewhere

@@ -123,7 +123,10 @@ VIRTUAL_FILE *oslAudioCallback_StandBy_MOD(OSL_SOUND *s) {
 }
 
 void oslAudioCallback_DeleteSound_MOD(OSL_SOUND *s) {
-	MikMod_free((MODULE *)s->data);
+	if (s && s->data) {
+		Player_Free((MODULE *)s->data);
+		s->data = NULL;
+	}
 }
 
 /*

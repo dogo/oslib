@@ -7,6 +7,9 @@
 int oslAudioCallback_AudioCallback_MP3(unsigned int i, void *buf, unsigned int length);
 int oslAudioCallback_AudioCallback_AT3(unsigned int i, void *buf, unsigned int length);
 
+int GetID3TagSize(char *fname);
+int SeekNextFrameMP3(VIRTUAL_FILE *fd);
+
 OSL_AUDIO_VOICE osl_audioVoices[OSL_NUM_AUDIO_CHANNELS];
 int osl_suspendNumber;
 
@@ -82,6 +85,98 @@ static void writeFile(const char *path, const void *data, size_t size) {
 	FILE *f = fopen(path, "wb");
 	fwrite(data, 1, size, f);
 	fclose(f);
+}
+
+static void id3TagSizes(void) {
+	char path[] = "test_media_id3.bin";
+	unsigned char header[10] = { 'I', 'D', '3', 4, 0, 0, 0, 0, 1, 2 };
+
+	remove(path);
+	CHECK_EQ(GetID3TagSize(path), 0);
+	writeFile(path, header, 0);
+	CHECK_EQ(GetID3TagSize(path), 0);
+	writeFile(path, header, 3);
+	CHECK_EQ(GetID3TagSize(path), 0);
+	writeFile(path, header, sizeof(header));
+	CHECK_EQ(GetID3TagSize(path), 140);
+	header[5] = 0x10;
+	writeFile(path, header, sizeof(header));
+	CHECK_EQ(GetID3TagSize(path), 150);
+	remove(path);
+
+	OSL_VIRTUALFILENAME files[] = {
+		{ path, header, sizeof(header), &VF_MEMORY },
+		{ "short_id3", header, 9, &VF_MEMORY }
+	};
+	oslAddVirtualFileList(files, 2);
+	CHECK_EQ(GetID3TagSize(path), 150);
+	CHECK_EQ(GetID3TagSize("short_id3"), 0);
+	memcpy(header, "ea3", 3);
+	memset(header + 6, 0xff, 4);
+	CHECK_EQ(GetID3TagSize(path), 0x10000013);
+	memcpy(header, "EA3", 3);
+	header[5] = 0;
+	memset(header + 6, 0x80, 4);
+	CHECK_EQ(GetID3TagSize(path), 10);
+	oslRemoveVirtualFileList(files, 2);
+
+	memcpy(header, "ID3", 3);
+	writeFile(path, header, sizeof(header));
+	CHECK_EQ(GetID3TagSize(path), 10);
+	remove(path);
+	CHECK_EQ(GetID3TagSize(NULL), 0);
+}
+
+static void checkFrameOffset(unsigned char *data, int size, int start, int expected) {
+	VIRTUAL_FILE *fd = VirtualFileOpen(data, size, VF_MEMORY, VF_O_READ);
+	CHECK(fd != NULL);
+	if (fd) {
+		VirtualFileSeek(fd, start, PSP_SEEK_SET);
+		CHECK_EQ(SeekNextFrameMP3(fd), expected);
+		if (expected >= 0) {
+			CHECK_EQ(VirtualFileTell(fd), expected);
+		}
+		VirtualFileClose(fd);
+	}
+}
+
+static void mp3SkipsTagSyncs(void) {
+	static const unsigned char sync[] = { 0xff, 0xfb, 0x90, 0 };
+	unsigned char tag[34] = { 'I', 'D', '3', 4, 0, 0x10, 0x80, 0x80, 0x80, 0x8a };
+	memcpy(tag + 10, sync, sizeof(sync));
+	memcpy(tag + 20, sync, sizeof(sync));
+	memcpy(tag + 30, sync, sizeof(sync));
+	checkFrameOffset(tag, sizeof(tag), 0, 30);
+
+	memcpy(tag, "ea3", 3);
+	tag[5] = 0;
+	memcpy(tag + 20, sync, sizeof(sync));
+	checkFrameOffset(tag, sizeof(tag), 0, 20);
+}
+
+static void mp3SkipsEa3FromHeaderStart(void) {
+	enum { START = 12, HEADER_SIZE = 96 };
+	unsigned char oma[2048] = { 0 };
+	memcpy(oma + START, "EA3\x01\x00\x60", 6);
+	memcpy(oma + START + 20, "\xff\xfb\x90\x00", 4);
+	memcpy(oma + START + HEADER_SIZE, "\xff\xfb\x90\x00", 4);
+	checkFrameOffset(oma, sizeof(oma), START, START + HEADER_SIZE);
+
+	oma[START + 5] = 0;
+	checkFrameOffset(oma, sizeof(oma), START, -1);
+}
+
+static void mp3HandlesShortReads(void) {
+	unsigned char id3[] = { 'I', 'D', '3', 4, 0 };
+	unsigned char ea3[] = { 'E', 'A', '3', 0, 0 };
+	unsigned char frame[] = { 0xff, 0xfb, 0x90, 0 };
+	for (int size = 0; size <= 2; size++) {
+		checkFrameOffset(id3, size, 0, -1);
+	}
+	checkFrameOffset(id3, sizeof(id3), 0, -1);
+	checkFrameOffset(ea3, sizeof(ea3), 0, -1);
+	checkFrameOffset(frame, sizeof(frame), 0, 0);
+	CHECK_EQ(SeekNextFrameMP3(NULL), -1);
 }
 
 static void put16(unsigned char *p, unsigned v) {
@@ -233,6 +328,10 @@ static void at3BlockLargerThanBufferIsRejected(void) {
 
 int main(void) {
 	VirtualFileInit();
+	mp3SkipsTagSyncs();
+	mp3SkipsEa3FromHeaderStart();
+	mp3HandlesShortReads();
+	id3TagSizes();
 	mp3DecodesEvery44kLayer3Frame();
 	at3LifecycleStaysInsideItsInfo();
 	mp3WithoutSyncEnds();
