@@ -2,6 +2,7 @@
 #ifndef READWAV_H
 #define READWAV_H
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -33,25 +34,62 @@ int get_next_wav_sample(WAVE_SRC *wav);
 void close_wave_src(WAVE_SRC *wav);
 
 int osl_fgetc(VIRTUAL_FILE *f) {
-	char c;
-	VirtualFileRead(&c, 1, 1, f);
-	return c;
+	unsigned char c = 0;
+	if (VirtualFileRead(&c, 1, 1, f) != 1)
+		return -1;
+	return (int)c;
 }
 
 unsigned int fgetu16(VIRTUAL_FILE *fp) {
-	unsigned char a = osl_fgetc(fp);
-	unsigned char b = osl_fgetc(fp);
-
-	return a | (b << 8);
+	int a = osl_fgetc(fp);
+	int b = osl_fgetc(fp);
+	if (a < 0 || b < 0)
+		return 0;
+	return (unsigned int)a | ((unsigned int)b << 8);
 }
 
 unsigned long fgetu32(VIRTUAL_FILE *fp) {
-	unsigned char a = osl_fgetc(fp);
-	unsigned char b = osl_fgetc(fp);
-	unsigned char c = osl_fgetc(fp);
-	unsigned char d = osl_fgetc(fp);
+	int a = osl_fgetc(fp);
+	int b = osl_fgetc(fp);
+	int c = osl_fgetc(fp);
+	int d = osl_fgetc(fp);
+	if (a < 0 || b < 0 || c < 0 || d < 0)
+		return 0;
+	return (unsigned long)(unsigned int)a |
+	       ((unsigned long)(unsigned int)b << 8) |
+	       ((unsigned long)(unsigned int)c << 16) |
+	       ((unsigned long)(unsigned int)d << 24);
+}
 
-	return a | (b << 8) | (c << 16) | (d << 24);
+static int wav_read_u16(VIRTUAL_FILE *fp, unsigned short *out) {
+	unsigned char b[2];
+	if (VirtualFileRead(b, 2, 1, fp) != 2)
+		return 0;
+	*out = (unsigned short)((unsigned int)b[0] | ((unsigned int)b[1] << 8));
+	return 1;
+}
+
+static int wav_read_u32(VIRTUAL_FILE *fp, unsigned int *out) {
+	unsigned char b[4];
+	if (VirtualFileRead(b, 4, 1, fp) != 4)
+		return 0;
+	*out = (unsigned int)b[0] |
+	       ((unsigned int)b[1] << 8) |
+	       ((unsigned int)b[2] << 16) |
+	       ((unsigned int)b[3] << 24);
+	return 1;
+}
+
+static int wav_skip(VIRTUAL_FILE *fp, unsigned int bytes) {
+	if (bytes == 0)
+		return 1;
+	if (bytes > (unsigned int)INT_MAX)
+		return 0;
+	int before = VirtualFileTell(fp);
+	if (before < 0 || bytes > (unsigned int)(INT_MAX - before))
+		return 0;
+	VirtualFileSeek(fp, (int)bytes, SEEK_CUR);
+	return VirtualFileTell(fp) > before;
 }
 
 /* get_fmt() ***************************
@@ -59,19 +97,29 @@ unsigned long fgetu32(VIRTUAL_FILE *fp) {
    Returns 0 for success or negative for failure.
  */
 int get_fmt(WAVE_FMT *format, VIRTUAL_FILE *fp) {
-	unsigned int fmt_len = fgetu32(fp);
+	unsigned int fmt_len;
 
-	if (fmt_len < 16)
+	if (!wav_read_u32(fp, &fmt_len) || fmt_len < 16)
 		return -3;
 
-	format->format = fgetu16(fp);
-	format->channels = fgetu16(fp);
-	format->sample_rate = fgetu32(fp);
-	format->bytes_sec = fgetu32(fp);
-	format->frame_size = fgetu16(fp);
-	format->bits_sample = fgetu16(fp);
+	if (!wav_read_u16(fp, &format->format) ||
+	    !wav_read_u16(fp, &format->channels) ||
+	    !wav_read_u32(fp, &format->sample_rate) ||
+	    !wav_read_u32(fp, &format->bytes_sec) ||
+	    !wav_read_u16(fp, &format->frame_size) ||
+	    !wav_read_u16(fp, &format->bits_sample)) {
+		return -3;
+	}
 
-	VirtualFileSeek(fp, fmt_len - 16, SEEK_CUR);
+	if (format->channels < 1 || format->channels > 2 ||
+	    format->sample_rate == 0 ||
+	    format->bits_sample < 8 || format->bits_sample > 32 ||
+	    (format->bits_sample & 7) != 0) {
+		return -3;
+	}
+
+	if (!wav_skip(fp, fmt_len - 16))
+		return -3;
 	return 0;
 }
 
@@ -110,7 +158,7 @@ int open_wave_src(WAVE_SRC *wav, const char *filename) {
 	}
 
 	/* parse chunks */
-	while (VirtualFileRead(buf, 4, 1, wav->fp)) {
+	while (VirtualFileRead(buf, 4, 1, wav->fp) == 4) {
 		if (!memcmp("fmt ", buf, 4)) {
 			int errc = get_fmt(&(wav->fmt), wav->fp);
 			if (errc < 0) {
@@ -119,24 +167,28 @@ int open_wave_src(WAVE_SRC *wav, const char *filename) {
 			}
 			got_fmt = 1;
 		} else if (!memcmp("data", buf, 4)) {
+			unsigned int data_size = 0;
 			if (!got_fmt) {
 				close_wave_src(wav);
 				return -3;
 			}
 
-			wav->chunk_left = fgetu32(wav->fp);
-			if (wav->chunk_left == 0) {
+			if (!wav_read_u32(wav->fp, &data_size) || data_size == 0 || data_size > (unsigned int)INT_MAX) {
 				close_wave_src(wav);
 				return -4;
 			}
+			wav->chunk_left = data_size;
 
 			/* at this point, we have success */
 			wav->cur_chn = 0;
 			return 0;
 		} else { /* skip unrecognized chunk type */
-			unsigned long chunk_size = fgetu32(wav->fp);
+			unsigned int chunk_size = 0;
 
-			VirtualFileSeek(wav->fp, chunk_size, SEEK_CUR);
+			if (!wav_read_u32(wav->fp, &chunk_size) || !wav_skip(wav->fp, chunk_size)) {
+				close_wave_src(wav);
+				return -4;
+			}
 		}
 	}
 	/* we've come to the end of all the chunks and found no data */

@@ -60,6 +60,33 @@ int main(void) {
 		CHECK(load(sizeof(BGM_FORMAT_HEADER), 100, stream) == NULL);
 		format = 1;
 	}
+
+	// Callback with length < 2 * upsample must return 0 instead of spinning forever
+	OSL_SOUND *s = load(sizeof(BGM_FORMAT_HEADER), 16, OSL_FMT_STREAM);
+	CHECK(s != NULL);
+	if (s) {
+		osl_audioVoices[0].dataplus = s->dataplus;
+		osl_audioVoices[0].size = s->size;
+		osl_audioVoices[0].divider = s->divider;
+		osl_audioVoices[0].isStreamed = s->isStreamed;
+		s->playSound(s);
+		short out[8];
+		CHECK_EQ(s->audioCallback(0, out, 1), 0);
+
+		// Short read at EOF in streamed mode must stop cleanly without reading uninitialized buffer
+		s->playSound(s);
+		osl_audioVoices[0].size = 64; // more than the 16 bytes actually in the file
+		short bigOut[256];
+		memset(bigOut, 0x55, sizeof(bigOut));
+		CHECK_EQ(s->audioCallback(0, bigOut, 128), 0);
+		// Samples past the 16 bytes (32 nibbles = 32 stereo frames = 64 shorts) must remain 0
+		for (int i = 64; i < 256; i++) {
+			CHECK_EQ(bigOut[i], 0);
+		}
+
+		s->deleteSound(s);
+		free(s);
+	}
 	remove(path);
 	return TEST_RESULT();
 }

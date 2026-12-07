@@ -61,6 +61,7 @@ typedef struct {
 	u16 at3_channel_mode;
 	u8 at3_at3plus_flagdata[2];
 	u32 at3_data_size;
+	u32 at3_data_left;
 	u8 at3_getEDRAM;
 	u32 at3_channels;
 	u32 at3_samplerate;
@@ -119,13 +120,18 @@ SceUID LoadStartAudioModule(char *modname, int partition) {
 	return sceKernelStartModule(modid, 0, NULL, NULL, NULL);
 }
 
-void initME() {
+static int initME(void) {
 	if (sceKernelDevkitVersion() == 0x01050001) {
-		LoadStartAudioModule("flash0:/kd/me_for_vsh.prx", PSP_MEMORY_PARTITION_KERNEL);
-		LoadStartAudioModule("flash0:/kd/audiocodec.prx", PSP_MEMORY_PARTITION_KERNEL);
-	} else {
-		sceUtilityLoadAvModule(PSP_AV_MODULE_AVCODEC);
+		if (LoadStartAudioModule("flash0:/kd/me_for_vsh.prx", PSP_MEMORY_PARTITION_KERNEL) < 0)
+			return -1;
+		if (LoadStartAudioModule("flash0:/kd/audiocodec.prx", PSP_MEMORY_PARTITION_KERNEL) < 0)
+			return -1;
+		return 0;
 	}
+	int rc = sceUtilityLoadAvModule(PSP_AV_MODULE_AVCODEC);
+	if (rc < 0 && (u32)rc != 0x80110802u)
+		return rc;
+	return 0;
 }
 
 //
@@ -225,7 +231,8 @@ int SeekNextFrameMP3(VIRTUAL_FILE *fd) {
 
 static int osl_at3Init() {
 	if (!osl_at3Inited) {
-		initME();
+		if (initME() < 0)
+			return -1;
 		osl_at3Inited = 1;
 	}
 	return 0;
@@ -233,7 +240,8 @@ static int osl_at3Init() {
 
 static int osl_mp3Init() {
 	if (!osl_mp3Inited) {
-		initME();
+		if (initME() < 0)
+			return -1;
 		osl_mp3Inited = 1;
 	}
 	return 0;
@@ -353,13 +361,13 @@ static int osl_at3Load(const char *fileName, AT3_INFO *info) {
 		return 0;
 
 	// The fields below sit at fixed offsets, so the chunk must be big enough to hold them
-	if (wavefmt_header[2] < WAVEFMT_MIN_SIZE)
+	if (wavefmt_header[2] < WAVEFMT_MIN_SIZE || wavefmt_header[2] > (u32)INT_MAX)
 		return 0;
 
 	u8 *wavefmt_data = (u8 *)malloc(wavefmt_header[2]);
 	if (!wavefmt_data) return 0;
 
-	if (VirtualFileRead(wavefmt_data, wavefmt_header[2], 1, info->handle) != wavefmt_header[2]) {
+	if (VirtualFileRead(wavefmt_data, wavefmt_header[2], 1, info->handle) != (int)wavefmt_header[2]) {
 		free(wavefmt_data);
 		return 0;
 	}
@@ -400,13 +408,21 @@ static int osl_at3Load(const char *fileName, AT3_INFO *info) {
 		return 0;
 
 	while (data_header[0] != 0x61746164) { // "data"
-		VirtualFileSeek(info->handle, data_header[1], PSP_SEEK_CUR);
+		if (data_header[1] > (u32)INT_MAX)
+			return 0;
+		int before = VirtualFileTell(info->handle);
+		if (before < 0 || data_header[1] > (u32)(INT_MAX - before))
+			return 0;
+		VirtualFileSeek(info->handle, (int)data_header[1], PSP_SEEK_CUR);
+		if (data_header[1] > 0 && VirtualFileTell(info->handle) <= before)
+			return 0;
 		if (VirtualFileRead(data_header, RIFF_HEADER_SIZE, 1, info->handle) != RIFF_HEADER_SIZE)
 			return 0;
 	}
 
 	info->data_start_init = VirtualFileTell(info->handle);
 	info->at3_data_size = data_header[1];
+	info->at3_data_left = data_header[1];
 
 	// The alignment comes straight from the file and is used as a divisor
 	if (info->at3_data_align == 0)
@@ -493,6 +509,9 @@ int oslAudioCallback_AudioCallback_MP3(unsigned int i, void *buf, unsigned int l
 
 	// Ensure valid info and handle
 	if (!info || !info->handle) {
+		if (buf && length > 0) {
+			memset(buf, 0, (size_t)length * 4);
+		}
 		return 0;
 	}
 
@@ -545,6 +564,20 @@ start:
 		frame_size = 72000 * bitrates_v2[bitrate] / samplerate + padding;
 	}
 
+	if (frame_size <= 0 || frame_size > MP3_BUFFER_SIZE) {
+		info->data_start = SeekNextFrameMP3(info->handle);
+		if (info->data_start == INVALID_FRAME) {
+			eof = 1;
+			goto end;
+		}
+		goto start;
+	}
+
+	if (info->sample_per_frame > length) {
+		eof = 1;
+		goto end;
+	}
+
 	// Seek back to the start of the frame
 	VirtualFileSeek(info->handle, info->data_start, PSP_SEEK_SET);
 
@@ -576,7 +609,16 @@ start:
 		goto start;
 	}
 
+	// MPEG-2/2.5 frames produce 576 samples into a potentially larger channel buffer
+	if (buf && info->sample_per_frame < length) {
+		memset((u8 *)buf + (size_t)info->sample_per_frame * 4, 0,
+		       (size_t)(length - info->sample_per_frame) * 4);
+	}
+
 end:
+	if (eof && buf && length > 0) {
+		memset(buf, 0, (size_t)length * 4);
+	}
 	// Return 0 if end-of-file (EOF), else 1 for successful decode
 	return eof ? 0 : 1;
 }
@@ -615,6 +657,7 @@ static void oslAudioCallback_StopSound_AT3(OSL_SOUND *s) {
 	}
 
 	AT3_INFO *info = (AT3_INFO *)s->data;
+	info->at3_data_left = info->at3_data_size;
 	if (info->handle) {
 		VirtualFileSeek(info->handle, info->data_start_init, PSP_SEEK_SET);
 	}
@@ -650,7 +693,15 @@ int oslAudioCallback_AudioCallback_AT3(unsigned int i, void *buf, unsigned int l
 
 	// Ensure valid info and handle
 	if (!info || !info->handle || !info->dataBuffer) {
+		if (buf && length > 0) {
+			memset(buf, 0, (size_t)length * 4);
+		}
 		return 0;
+	}
+
+	if (info->at3_data_left < info->at3_data_align || info->sample_per_frame > length) {
+		eof = 1;
+		goto end;
 	}
 
 	unsigned long decode_type;
@@ -665,6 +716,7 @@ int oslAudioCallback_AudioCallback_AT3(unsigned int i, void *buf, unsigned int l
 			eof = 1;
 			goto end;
 		}
+		info->at3_data_left -= info->at3_data_align;
 
 		// Check and apply channel mode if needed
 		if (info->at3_channel_mode) {
@@ -687,6 +739,7 @@ int oslAudioCallback_AudioCallback_AT3(unsigned int i, void *buf, unsigned int l
 			eof = 1;
 			goto end;
 		}
+		info->at3_data_left -= info->at3_data_align;
 
 		decode_type = ATRAC3PLUS_DECODE_TYPE;
 	}
@@ -702,6 +755,9 @@ int oslAudioCallback_AudioCallback_AT3(unsigned int i, void *buf, unsigned int l
 	}
 
 end:
+	if (eof && buf && length > 0) {
+		memset(buf, 0, (size_t)length * 4);
+	}
 	// Return 0 if end-of-file (EOF), else 1 for successful decode
 	return eof ? 0 : 1;
 }
