@@ -290,6 +290,54 @@ static void loadDeleteInitFailures(void) {
 	        (invalidPassed == 5 && noCalls) ? "PASS" : "FAIL");
 }
 
+static void saveBusyGuards(void) {
+	struct oslSaveLoad d, other;
+	saveData(&d, 2);
+	saveData(&other, 0);
+	strcpy(other.gameID, "OTHER0000");
+
+	int before = heapUsed();
+	oslInitSaveDialog(&d);
+	int busy = (oslGetLoadSaveStatus() > PSP_UTILITY_DIALOG_NONE);
+	void *origBuf = savedata.dataBuf;
+	SceSize origSize = savedata.dataSize;
+	int callsBefore = savedataInitCalls;
+	int heapBusy = heapUsed();
+
+	oslInitSaveDialog(&other);
+	oslInitLoadDialog(&other);
+	oslInitDeleteDialog(&other);
+	oslEndSaveLoadDialog();
+
+	int preserved = busy &&
+	                oslGetSaveLoadType() == OSL_DIALOG_SAVE &&
+	                savedata.dataBuf == origBuf &&
+	                savedata.dataSize == origSize &&
+	                strcmp(savedata.gameName, "OSLTEST00") == 0 &&
+	                savedataInitCalls == callsBefore &&
+	                heapUsed() == heapBusy;
+
+	int result = -1;
+	for (int frame = 0; frame < 1200 && oslGetLoadSaveStatus() != PSP_UTILITY_DIALOG_NONE; frame++) {
+		oslStartDrawing();
+		oslDrawSaveLoad();
+		oslEndDrawing();
+		oslEndFrame();
+		oslSyncFrame();
+	}
+	if (oslGetLoadSaveStatus() == PSP_UTILITY_DIALOG_NONE) {
+		result = oslSaveLoadGetResult();
+		oslEndSaveLoadDialog();
+	}
+	int kept = heapUsed() - before;
+	fprintf(f, "saveload busy guards       -> preserved %d, res %d, %d bytes kept %s\n",
+	        preserved, result, kept, (preserved && result == 0 && kept == 0) ? "PASS" : "FAIL");
+
+	sceIoRemove(SAVEDIR "/DATA.BIN");
+	sceIoRemove(SAVEDIR "/PARAM.SFO");
+	sceIoRmdir(SAVEDIR);
+}
+
 static void dialogDrawAndWaitCases(void) {
 	struct oslSaveLoad d;
 
@@ -362,6 +410,7 @@ int main() {
 	netDialogAdhocStorage();
 	saveNewDataTitleAndBounds();
 	loadDeleteInitFailures();
+	saveBusyGuards();
 	dialogDrawAndWaitCases();
 
 	fprintf(f, "DONE\n");

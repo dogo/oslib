@@ -11,6 +11,7 @@ net dialog adhocparam      -> non-stack 1 PASS
 save title & string bounds -> owned 1, nul 1 PASS
 load/delete SDK init fail  -> 4/4 rolled back PASS
 saveload invalid args      -> 5/5 rejected, calls 0 PASS
+saveload busy guards       -> preserved 1, res 0, 0 bytes kept PASS
 drawAndWait align=0        -> ret 0, res 0 PASS
 drawAndWait OOM            -> ret 0, res 0 PASS
 drawAndWait 5650           -> ret 0, res 0 PASS
