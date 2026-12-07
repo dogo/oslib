@@ -8,6 +8,8 @@ project(OSLibHostTests C)
 set(CMAKE_C_STANDARD 11)
 set(OSL_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../src)
 
+set(OSL_HOST_SANITIZER "address,undefined" CACHE STRING "Compiler sanitizers for host tests")
+
 enable_testing()
 
 # Sources are compiled from a copy: a quoted #include "oslib.h" always resolves
@@ -24,8 +26,8 @@ function(osl_host_test name)
 	target_include_directories(${name} PRIVATE stubs ${CMAKE_CURRENT_SOURCE_DIR} ${OSL_SRC})
 	# VRAM addresses are 32-bit integers stored in pointers, as on the PSP
 	target_compile_options(${name} PRIVATE -Wall -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast
-		-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
-	target_link_options(${name} PRIVATE -fsanitize=address,undefined)
+		-fsanitize=${OSL_HOST_SANITIZER} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+	target_link_options(${name} PRIVATE -fsanitize=${OSL_HOST_SANITIZER})
 	add_test(NAME ${name} COMMAND ${name})
 endfunction()
 
@@ -33,6 +35,7 @@ osl_host_test(test_vram_mgr vram_mgr.c)
 osl_host_test(test_virtualfile vfile/VirtualFile.c vfile/vfsFile.c)
 osl_host_test(test_media audio/media.c vfile/VirtualFile.c vfile/vfsFile.c)
 osl_host_test(test_mod audio/mod.c)
+target_link_libraries(test_mod PRIVATE pthread)
 osl_host_test(test_adhoc adhoc/pspadhoc.c)
 target_include_directories(test_adhoc PRIVATE ${OSL_SRC}/adhoc)
 target_link_libraries(test_adhoc PRIVATE pthread)
@@ -72,7 +75,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../lib/libintraFont/src/intraFontSJIS.
 	add_executable(test_intrafont_sjis test_intrafont_sjis.c ${INTRAFONT_SJIS_SRC})
 	target_include_directories(test_intrafont_sjis SYSTEM PRIVATE ${INTRAFONT_DIR}/include)
 	target_compile_options(test_intrafont_sjis PRIVATE -Wall
-		-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
-	target_link_options(test_intrafont_sjis PRIVATE -fsanitize=address,undefined)
+		-fsanitize=${OSL_HOST_SANITIZER} -fno-sanitize-recover=all -fno-omit-frame-pointer)
+	target_link_options(test_intrafont_sjis PRIVATE -fsanitize=${OSL_HOST_SANITIZER})
 	add_test(NAME test_intrafont_sjis COMMAND test_intrafont_sjis)
 endif()

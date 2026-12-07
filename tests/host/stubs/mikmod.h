@@ -52,28 +52,19 @@ MODULE *Player_Load(const char *filename, int maxVoices, BOOL curious);
 void Player_Free(MODULE *module);
 void MikMod_free(void *ptr);
 
-static inline void Player_Stop(void) {
-}
+void Player_Stop(void);
 
-static inline void Player_Start(MODULE *module) {
-}
+void Player_Start(MODULE *module);
 
-static inline void Player_SetPosition(unsigned short position) {
-}
+void Player_SetPosition(unsigned short position);
 
-static inline BOOL Player_Active(void) {
-	return 0;
-}
+BOOL Player_Active(void);
 
-static inline void MikMod_RegisterAllLoaders(void) {
-}
+void MikMod_RegisterAllLoaders(void);
 
-static inline void MikMod_RegisterDriver(MDRIVER *driver) {
-}
+void MikMod_RegisterDriver(MDRIVER *driver);
 
-static inline int MikMod_Init(const char *options) {
-	return 0;
-}
+int MikMod_Init(const char *options);
 
 static inline const char *MikMod_strerror(int error) {
 	return "";
@@ -86,12 +77,9 @@ static inline int VC_Init(void) {
 static inline void VC_Exit(void) {
 }
 
-static inline int VC_PlayStart(void) {
-	return 0;
-}
+int VC_PlayStart(void);
 
-static inline void VC_PlayStop(void) {
-}
+void VC_PlayStop(void);
 
 static inline int VC_SetNumVoices(void) {
 	return 0;
@@ -112,9 +100,7 @@ static inline unsigned long VC_SampleLength(int type, void *sample) {
 	return 0;
 }
 
-static inline unsigned long VC_WriteBytes(void *buffer, unsigned long length) {
-	return length;
-}
+unsigned long VC_WriteBytes(void *buffer, unsigned long length);
 
 static inline void VC_VoiceSetVolume(unsigned char voice, unsigned short volume) {
 }
