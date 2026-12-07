@@ -6,6 +6,7 @@
 #include <psputility.h>
 #include <errno.h>
 #include <malloc.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <oslib/oslib.h>
@@ -17,14 +18,18 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 
 extern OSL_KEYBOARD *osl_osk;
 extern SceUtilitySavedataParam savedata;
+extern PspUtilitySavedataListSaveNewData newData;
+extern pspUtilityNetconfData netConf;
 
 static FILE *f;
 static char data[64 * 1024];
 static size_t failAllocationSize;
 static int allocationFailures, savedataInitCalls, failSavedataInit;
+static uintptr_t netconfWrapSp;
 
 void *__real_malloc(size_t size);
 int __real_sceUtilitySavedataInitStart(SceUtilitySavedataParam *params);
+int __real_sceUtilityNetconfInitStart(pspUtilityNetconfData *data);
 
 // Fail only the requested allocation; firmware allocations and cleanup stay real.
 void *__wrap_malloc(size_t size) {
@@ -40,6 +45,13 @@ int __wrap_sceUtilitySavedataInitStart(SceUtilitySavedataParam *params) {
 	savedataInitCalls++;
 	if (failSavedataInit) return -1234;
 	return __real_sceUtilitySavedataInitStart(params);
+}
+
+int __wrap_sceUtilityNetconfInitStart(pspUtilityNetconfData *params) {
+	volatile int marker = 0;
+	netconfWrapSp = (uintptr_t)&marker;
+	(void)params;
+	return -1;
 }
 
 static int heapUsed(void) {
@@ -207,6 +219,126 @@ static void saveReplacements(void) {
 	sceIoRmdir(SAVEDIR);
 }
 
+static void netDialogAdhocStorage(void) {
+	volatile int callerMarker = 0;
+	uintptr_t callerSp = (uintptr_t)&callerMarker;
+	netconfWrapSp = 0;
+	oslInitNetDialog();
+	uintptr_t ptr = (uintptr_t)netConf.adhocparam;
+	uintptr_t lo = netconfWrapSp < callerSp ? netconfWrapSp : callerSp;
+	uintptr_t hi = netconfWrapSp < callerSp ? callerSp : netconfWrapSp;
+	int onStack = (ptr >= lo && ptr <= hi);
+	fprintf(f, "net dialog adhocparam      -> non-stack %d %s\n",
+	        ptr != 0 && !onStack, (ptr != 0 && !onStack) ? "PASS" : "FAIL");
+}
+
+static void saveNewDataTitleAndBounds(void) {
+	struct oslSaveLoad d;
+	saveData(&d, 0);
+	memset(d.gameID, 'A', sizeof(d.gameID));
+	memset(d.saveName, 'B', sizeof(d.saveName));
+	failSavedataInit = 1;
+	oslInitMultiSaveDialog(&d);
+	failSavedataInit = 0;
+	int titleOwned = (newData.title == savedata.sfoParam.title);
+	int terminated = (savedata.gameName[sizeof(savedata.gameName) - 1] == '\0' &&
+	                  savedata.saveName[sizeof(savedata.saveName) - 1] == '\0');
+	oslEndSaveLoadDialog();
+	fprintf(f, "save title & string bounds -> owned %d, nul %d %s\n",
+	        titleOwned, terminated, (titleOwned && terminated) ? "PASS" : "FAIL");
+}
+
+static void loadDeleteInitFailures(void) {
+	struct oslSaveLoad d;
+	int initPassed = 0;
+	saveData(&d, 0);
+	failSavedataInit = 1;
+	oslInitMultiLoadDialog(&d);
+	initPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -1234);
+	oslInitSingleLoadDialog(&d);
+	initPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -1234);
+	oslInitAutoLoadDialog(&d);
+	initPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -1234);
+	oslInitDeleteDialog(&d);
+	initPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -1234);
+	failSavedataInit = 0;
+	fprintf(f, "load/delete SDK init fail  -> %d/4 rolled back %s\n",
+	        initPassed, initPassed == 4 ? "PASS" : "FAIL");
+
+	int invalidPassed = 0;
+	int callsBefore = savedataInitCalls;
+	saveData(&d, 2);
+	d.dataSize = -1;
+	oslInitSaveDialog(&d);
+	invalidPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -EINVAL);
+	saveData(&d, 2);
+	d.data = NULL;
+	d.dataSize = 64;
+	oslInitSaveDialog(&d);
+	invalidPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -EINVAL);
+	saveData(&d, 2);
+	d.dataSize = -1;
+	oslInitLoadDialog(&d);
+	invalidPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -EINVAL);
+	oslInitSaveDialog(NULL);
+	invalidPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -EINVAL);
+	oslInitLoadDialog(NULL);
+	invalidPassed += (oslGetSaveLoadType() == OSL_DIALOG_NONE && oslSaveLoadGetResult() == -EINVAL);
+	int noCalls = (savedataInitCalls == callsBefore);
+	fprintf(f, "saveload invalid args      -> %d/5 rejected, calls %d %s\n",
+	        invalidPassed, savedataInitCalls - callsBefore,
+	        (invalidPassed == 5 && noCalls) ? "PASS" : "FAIL");
+}
+
+static void dialogDrawAndWaitCases(void) {
+	struct oslSaveLoad d;
+
+	// Case 1: OSL_PF_8888 with osl_alignBuffer = 0 (realSizeX would be 480 vs 512)
+	saveData(&d, 2);
+	oslInitSaveDialog(&d);
+	int savedAlign = osl_alignBuffer;
+	osl_alignBuffer = 0;
+	int rAlign = oslDialogDrawAndWait(OSL_DIALOG_SAVELOAD);
+	osl_alignBuffer = savedAlign;
+	int resAlign = oslSaveLoadGetResult();
+	oslEndSaveLoadDialog();
+	fprintf(f, "drawAndWait align=0        -> ret %d, res %d %s\n",
+	        rAlign, resAlign, (rAlign == 0 && resAlign == 0) ? "PASS" : "FAIL");
+
+	// Case 2: OOM allocating background snapshot image
+	saveData(&d, 2);
+	oslInitSaveDialog(&d);
+	int failedBefore = allocationFailures;
+	failAllocationSize = sizeof(OSL_IMAGE);
+	int rOom = oslDialogDrawAndWait(OSL_DIALOG_SAVELOAD);
+	failAllocationSize = 0;
+	int resOom = oslSaveLoadGetResult();
+	oslEndSaveLoadDialog();
+	fprintf(f, "drawAndWait OOM            -> ret %d, res %d %s\n",
+	        rOom, resOom, (rOom == 0 && resOom == 0 && allocationFailures == failedBefore + 1) ? "PASS" : "FAIL");
+
+	// Case 3: Non-8888 display buffer (OSL_PF_5650)
+	oslEndDrawing();
+	oslInitGfx(OSL_PF_5650, 1);
+	oslEndDrawing();
+	saveData(&d, 2);
+	oslInitSaveDialog(&d);
+	int r5650 = oslDialogDrawAndWait(OSL_DIALOG_SAVELOAD);
+	int res5650 = oslSaveLoadGetResult();
+	oslEndSaveLoadDialog();
+	fprintf(f, "drawAndWait 5650           -> ret %d, res %d %s\n",
+	        r5650, res5650, (r5650 == 0 && res5650 == 0) ? "PASS" : "FAIL");
+
+	// Case 4: Invalid dialogType returns error immediately
+	int rInvalid = oslDialogDrawAndWait(99);
+	fprintf(f, "drawAndWait invalid type   -> ret %d %s\n",
+	        rInvalid, rInvalid < 0 ? "PASS" : "FAIL");
+
+	sceIoRemove(SAVEDIR "/DATA.BIN");
+	sceIoRemove(SAVEDIR "/PARAM.SFO");
+	sceIoRmdir(SAVEDIR);
+}
+
 int main() {
 	oslInit(0);
 	oslInitGfx(OSL_PF_8888, 1);
@@ -227,6 +359,10 @@ int main() {
 	keyboardDataReinitialized();
 	saveFailures();
 	saveReplacements();
+	netDialogAdhocStorage();
+	saveNewDataTitleAndBounds();
+	loadDeleteInitFailures();
+	dialogDrawAndWaitCases();
 
 	fprintf(f, "DONE\n");
 	fclose(f);
