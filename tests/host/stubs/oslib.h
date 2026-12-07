@@ -35,6 +35,7 @@ extern int osl_quit;
 void oslWaitVSync(void);
 void oslQuit(void);
 #else
+void oslDebug(const char *format, ...);
 void oslFatalError(const char *format, ...);
 #endif
 extern int (*osl_powerCallback)(int, int, void *);
