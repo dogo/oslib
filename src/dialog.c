@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <errno.h>
 #include <psputility.h>
 
 #include "oslib.h"
@@ -38,7 +39,10 @@ int oslInitMessageDialog(const char *message, int enableYesNo) {
 		dialog.options |= PSP_UTILITY_MSGDIALOG_OPTION_YESNO_BUTTONS | PSP_UTILITY_MSGDIALOG_OPTION_DEFAULT_NO;
 	}
 
-	strncpy(dialog.message, message, sizeof(dialog.message) - 1);
+	if (message) {
+		strncpy(dialog.message, message, sizeof(dialog.message) - 1);
+		dialog.message[sizeof(dialog.message) - 1] = '\0';
+	}
 	int res = sceUtilityMsgDialogInitStart(&dialog);
 
 	if (res == 0) {
@@ -73,7 +77,7 @@ int oslInitNetDialog() {
 	netConf.base.soundThread = 16;
 	netConf.action = PSP_NETCONF_ACTION_CONNECTAP;
 
-	struct pspUtilityNetconfAdhoc adhocparam;
+	static struct pspUtilityNetconfAdhoc adhocparam;
 	memset(&adhocparam, 0, sizeof(adhocparam));
 	netConf.adhocparam = &adhocparam;
 
@@ -154,16 +158,44 @@ void oslEndDialog() {
 }
 
 int oslDialogDrawAndWait(int dialogType) {
-	int status = OSL_DIALOG_STATUS_INIT;
-	OSL_IMAGE *img = oslCreateImage(480, 272, OSL_IN_RAM, OSL_PF_8888);
+	switch (dialogType) {
+	case OSL_DIALOG_MESSAGE:
+	case OSL_DIALOG_ERROR:
+	case OSL_DIALOG_NETCONF:
+	case OSL_DIALOG_OSK:
+	case OSL_DIALOG_SAVELOAD:
+	case OSL_DIALOG_BROWSER:
+		break;
+	default:
+		return -EINVAL;
+	}
 
-	oslSyncDrawing();
-	oslCopyImageTo(img, OSL_DEFAULT_BUFFER); // Save the current image
+	int status = OSL_DIALOG_STATUS_INIT;
+	OSL_IMAGE *img = NULL;
+	if (OSL_DEFAULT_BUFFER->data) {
+		img = oslCreateImage(OSL_DEFAULT_BUFFER->realSizeX, OSL_DEFAULT_BUFFER->realSizeY,
+		                     OSL_IN_RAM, OSL_DEFAULT_BUFFER->pixelFormat);
+		if (img && (img->pixelFormat != OSL_DEFAULT_BUFFER->pixelFormat ||
+		            img->realSizeX != OSL_DEFAULT_BUFFER->realSizeX ||
+		            img->totalSize != OSL_DEFAULT_BUFFER->totalSize)) {
+			oslDeleteImage(img);
+			img = NULL;
+		}
+	}
+
+	if (img) {
+		oslSyncDrawing();
+		oslCopyImageTo(img, OSL_DEFAULT_BUFFER); // Save the current image
+	}
 
 	while (status >= 0 && status != OSL_DIALOG_STATUS_NONE && !osl_quit) {
 		if (!oslSyncFrameEx(0, 0, 1)) {
 			oslStartDrawing();
-			oslCopyImageTo(OSL_DEFAULT_BUFFER, img); // Restore the image
+			if (img) {
+				oslCopyImageTo(OSL_DEFAULT_BUFFER, img); // Restore the image
+			} else {
+				oslClearScreen(0);
+			}
 
 			switch (dialogType) {
 			case OSL_DIALOG_MESSAGE:
@@ -191,7 +223,9 @@ int oslDialogDrawAndWait(int dialogType) {
 		oslEndFrame();
 	}
 
-	oslDeleteImage(img);
+	if (img) {
+		oslDeleteImage(img);
+	}
 	return (status < 0) ? status : 0;
 }
 

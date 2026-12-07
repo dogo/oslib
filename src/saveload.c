@@ -23,40 +23,179 @@ static void oslFreeSaveLoadData(void) {
 	ownedDataBuf = NULL;
 }
 
+static int oslSaveLoadIsBusy(void) {
+	return sceUtilitySavedataGetStatus() > PSP_UTILITY_DIALOG_NONE;
+}
+
+static void oslCopyStrField(char *dst, size_t dstSize, const char *src, size_t srcSize) {
+	if (!dst || dstSize == 0)
+		return;
+	if (!src || srcSize == 0) {
+		dst[0] = '\0';
+		return;
+	}
+	size_t maxLen = dstSize - 1;
+	if (srcSize < maxLen)
+		maxLen = srcSize;
+	size_t len = 0;
+	while (len < maxLen && src[len] != '\0') {
+		len++;
+	}
+	memcpy(dst, src, len);
+	dst[len] = '\0';
+}
+
 static int oslCopySaveData(struct oslSaveLoad *saveData) {
 	saveLoadType = OSL_DIALOG_NONE;
-	ownedDataBuf = malloc(saveData->dataSize);
-	if (!ownedDataBuf) {
-		savedata.base.result = -ENOMEM;
+	if (saveData->dataSize < 0 || (saveData->dataSize > 0 && !saveData->data)) {
+		savedata.base.result = -EINVAL;
 		return 0;
 	}
-	memcpy(ownedDataBuf, saveData->data, saveData->dataSize);
+	if (saveData->dataSize > 0) {
+		ownedDataBuf = malloc((size_t)saveData->dataSize);
+		if (!ownedDataBuf) {
+			savedata.base.result = -ENOMEM;
+			return 0;
+		}
+		memcpy(ownedDataBuf, saveData->data, (size_t)saveData->dataSize);
+	}
 	savedata.dataBuf = ownedDataBuf;
-	savedata.dataBufSize = saveData->dataSize;
-	savedata.dataSize = saveData->dataSize;
+	savedata.dataBufSize = (SceSize)saveData->dataSize;
+	savedata.dataSize = (SceSize)saveData->dataSize;
 	return 1;
 }
 
-static void oslStartSaveDialog(void) {
+static void oslStartSaveLoadDialog(int type) {
 	int result = sceUtilitySavedataInitStart(&savedata);
 	if (result < 0) {
 		oslFreeSaveLoadData();
 		savedata.dataBuf = NULL;
 		savedata.dataBufSize = savedata.dataSize = 0;
 		savedata.base.result = result;
+		saveLoadType = OSL_DIALOG_NONE;
 	} else {
-		saveLoadType = OSL_DIALOG_SAVE;
+		saveLoadType = type;
 	}
 }
 
 #if _PSP_FW_VERSION >= 200
-static void oslSetSavedataKey() {
+static void oslSetSavedataKey(void) {
 	memcpy(savedata.key, key, sizeof(savedata.key));
 }
 
 #endif
 
+static void oslInitCommonSavedata(struct oslSaveLoad *data, int mode, int useNameList) {
+	savedata.base.size = sizeof(SceUtilitySavedataParam);
+
+	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
+	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
+	savedata.base.graphicsThread = 0x11;
+	savedata.base.accessThread = 0x13;
+	savedata.base.fontThread = 0x12;
+	savedata.base.soundThread = 0x10;
+
+	savedata.mode = mode;
+	savedata.overwrite = 1;
+	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
+
+#if _PSP_FW_VERSION >= 200
+	oslSetSavedataKey();
+#endif
+	oslCopyStrField(savedata.gameName, sizeof(savedata.gameName), data->gameID, sizeof(data->gameID));
+	oslCopyStrField(savedata.saveName, sizeof(savedata.saveName), data->saveName, sizeof(data->saveName));
+
+	if (useNameList) {
+		savedata.saveNameList = data->nameList;
+	}
+
+	oslCopyStrField(savedata.fileName, sizeof(savedata.fileName), "DATA.BIN", sizeof("DATA.BIN") - 1);
+}
+
+static void oslInitSaveDialogMode(struct oslSaveLoad *saveData, int mode, int useNameList, int focus) {
+	if (oslSaveLoadIsBusy())
+		return;
+
+	oslFreeSaveLoadData();
+	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
+	memset(&newData, 0, sizeof(PspUtilitySavedataListSaveNewData));
+	saveLoadType = OSL_DIALOG_NONE;
+
+	if (!saveData) {
+		savedata.base.result = -EINVAL;
+		return;
+	}
+
+	oslInitCommonSavedata(saveData, mode, useNameList);
+
+	// The dialog writes a copy of the data; without memory for it, no dialog starts
+	if (!oslCopySaveData(saveData))
+		return;
+
+	oslCopyStrField(savedata.sfoParam.title, sizeof(savedata.sfoParam.title), saveData->gameTitle, sizeof(saveData->gameTitle));
+	oslCopyStrField(savedata.sfoParam.savedataTitle, sizeof(savedata.sfoParam.savedataTitle), saveData->savedataTitle, sizeof(saveData->savedataTitle));
+	oslCopyStrField(savedata.sfoParam.detail, sizeof(savedata.sfoParam.detail), saveData->detail, sizeof(saveData->detail));
+	savedata.sfoParam.parentalLevel = 1;
+
+	// No icon1
+	savedata.icon1FileData.buf = NULL;
+	savedata.icon1FileData.bufSize = 0;
+	savedata.icon1FileData.size = 0;
+
+	if (saveData->pic1) {
+		savedata.pic1FileData.buf = saveData->pic1;
+		savedata.pic1FileData.bufSize = saveData->size_pic1;
+		savedata.pic1FileData.size = saveData->size_pic1;
+	}
+
+	if (saveData->icon0) {
+		savedata.icon0FileData.buf = saveData->icon0;
+		savedata.icon0FileData.bufSize = saveData->size_icon0;
+		savedata.icon0FileData.size = saveData->size_icon0;
+	}
+
+	// No snd0
+	savedata.snd0FileData.buf = NULL;
+	savedata.snd0FileData.bufSize = 0;
+	savedata.snd0FileData.size = 0;
+
+	// Point into static savedata storage so newData.title stays valid if caller's struct goes out of scope
+	newData.title = savedata.sfoParam.title;
+
+	// Set new data
+	savedata.newData = &newData;
+
+	savedata.focus = focus;
+	oslStartSaveLoadDialog(OSL_DIALOG_SAVE);
+}
+
+static void oslInitLoadDeleteDialogMode(struct oslSaveLoad *data, int mode, int dialogType, int useNameList) {
+	if (oslSaveLoadIsBusy())
+		return;
+
+	oslFreeSaveLoadData();
+	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
+	saveLoadType = OSL_DIALOG_NONE;
+
+	if (!data || data->dataSize < 0 || (data->dataSize > 0 && !data->data)) {
+		savedata.base.result = -EINVAL;
+		return;
+	}
+
+	oslInitCommonSavedata(data, mode, useNameList);
+
+	savedata.dataBuf = data->data;
+	savedata.dataBufSize = (SceSize)data->dataSize;
+	savedata.dataSize = (SceSize)data->dataSize;
+
+	oslStartSaveLoadDialog(dialogType);
+}
+
 void oslInitSaveDialog(struct oslSaveLoad *saveData) {
+	if (!saveData) {
+		oslInitMultiSaveDialog(NULL);
+		return;
+	}
 	if (saveData->dialogType == 0) {
 		oslInitMultiSaveDialog(saveData);
 	} else if (saveData->dialogType == 1) {
@@ -69,203 +208,22 @@ void oslInitSaveDialog(struct oslSaveLoad *saveData) {
 }
 
 void oslInitMultiSaveDialog(struct oslSaveLoad *saveData) {
-	oslFreeSaveLoadData();
-	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
-	memset(&newData, 0, sizeof(PspUtilitySavedataListSaveNewData));
-
-	savedata.base.size = sizeof(SceUtilitySavedataParam);
-
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
-	savedata.base.graphicsThread = 0x11;
-	savedata.base.accessThread = 0x13;
-	savedata.base.fontThread = 0x12;
-	savedata.base.soundThread = 0x10;
-
-	savedata.mode = PSP_UTILITY_SAVEDATA_LISTSAVE;
-	savedata.overwrite = 1;
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
-
-#if _PSP_FW_VERSION >= 200
-	oslSetSavedataKey();
-#endif
-	strcpy(savedata.gameName, saveData->gameID);    // First part of the save name, game identifier name
-	strcpy(savedata.saveName, saveData->saveName);  // Second part of the save name, save identifier name
-
-	// List of multiple names
-	savedata.saveNameList = saveData->nameList;
-
-	strcpy(savedata.fileName, "DATA.BIN");  // name of the data file
-
-	// The dialog writes a copy of the data; without memory for it, no dialog starts
-	if (!oslCopySaveData(saveData)) return;
-
-	strcpy(savedata.sfoParam.title, saveData->gameTitle);
-	strcpy(savedata.sfoParam.savedataTitle, saveData->savedataTitle);
-	strcpy(savedata.sfoParam.detail, saveData->detail);
-	savedata.sfoParam.parentalLevel = 1;
-
-	// No icon1
-	savedata.icon1FileData.buf = NULL;
-	savedata.icon1FileData.bufSize = 0;
-	savedata.icon1FileData.size = 0;
-
-	savedata.pic1FileData.buf = saveData->pic1;
-	savedata.pic1FileData.bufSize = saveData->size_pic1;
-	savedata.pic1FileData.size = saveData->size_pic1;
-
-	savedata.icon0FileData.buf = saveData->icon0;
-	savedata.icon0FileData.bufSize = saveData->size_icon0;
-	savedata.icon0FileData.size = saveData->size_icon0;
-
-	// No snd0
-	savedata.snd0FileData.buf = NULL;
-	savedata.snd0FileData.bufSize = 0;
-	savedata.snd0FileData.size = 0;
-
-	// Set title
-	newData.title = saveData->gameTitle;
-
-	// Set new data
-	savedata.newData = &newData;
-
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_FIRSTEMPTY;
-	oslStartSaveDialog();
+	oslInitSaveDialogMode(saveData, PSP_UTILITY_SAVEDATA_LISTSAVE, 1, PSP_UTILITY_SAVEDATA_FOCUS_FIRSTEMPTY);
 }
 
 void oslInitSingleSaveDialog(struct oslSaveLoad *saveData) {
-	oslFreeSaveLoadData();
-	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
-	memset(&newData, 0, sizeof(PspUtilitySavedataListSaveNewData));
-
-	savedata.base.size = sizeof(SceUtilitySavedataParam);
-
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
-	savedata.base.graphicsThread = 0x11;
-	savedata.base.accessThread = 0x13;
-	savedata.base.fontThread = 0x12;
-	savedata.base.soundThread = 0x10;
-
-	// savedata.mode = PSP_UTILITY_SAVEDATA_LISTSAVE;
-	savedata.mode = PSP_UTILITY_SAVEDATA_SAVE;
-	savedata.overwrite = 1;
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
-
-#if _PSP_FW_VERSION >= 200
-	oslSetSavedataKey();
-#endif
-	strcpy(savedata.gameName, saveData->gameID);    // First part of the save name, game identifier name
-	strcpy(savedata.saveName, saveData->saveName);  // Second part of the save name, save identifier name
-
-	// List of multiple names
-	// savedata.saveNameList = saveData->nameList;
-
-	strcpy(savedata.fileName, "DATA.BIN");  // name of the data file
-
-	// The dialog writes a copy of the data; without memory for it, no dialog starts
-	if (!oslCopySaveData(saveData)) return;
-
-	strcpy(savedata.sfoParam.title, saveData->gameTitle);
-	strcpy(savedata.sfoParam.savedataTitle, saveData->savedataTitle);
-	strcpy(savedata.sfoParam.detail, saveData->detail);
-	savedata.sfoParam.parentalLevel = 1;
-
-	// No icon1
-	savedata.icon1FileData.buf = NULL;
-	savedata.icon1FileData.bufSize = 0;
-	savedata.icon1FileData.size = 0;
-
-	savedata.pic1FileData.buf = saveData->pic1;
-	savedata.pic1FileData.bufSize = saveData->size_pic1;
-	savedata.pic1FileData.size = saveData->size_pic1;
-
-	savedata.icon0FileData.buf = saveData->icon0;
-	savedata.icon0FileData.bufSize = saveData->size_icon0;
-	savedata.icon0FileData.size = saveData->size_icon0;
-
-	// No snd0
-	savedata.snd0FileData.buf = NULL;
-	savedata.snd0FileData.bufSize = 0;
-	savedata.snd0FileData.size = 0;
-
-	// Set title
-	newData.title = saveData->gameTitle;
-
-	// Set new data
-	savedata.newData = &newData;
-
-	// savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_FIRSTEMPTY;
-	oslStartSaveDialog();
+	oslInitSaveDialogMode(saveData, PSP_UTILITY_SAVEDATA_SAVE, 0, PSP_UTILITY_SAVEDATA_FOCUS_LATEST);
 }
 
 void oslInitAutoSaveDialog(struct oslSaveLoad *saveData) {
-	oslFreeSaveLoadData();
-	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
-	memset(&newData, 0, sizeof(PspUtilitySavedataListSaveNewData));
-
-	savedata.base.size = sizeof(SceUtilitySavedataParam);
-
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
-	savedata.base.graphicsThread = 0x11;
-	savedata.base.accessThread = 0x13;
-	savedata.base.fontThread = 0x12;
-	savedata.base.soundThread = 0x10;
-
-	// savedata.mode = PSP_UTILITY_SAVEDATA_LISTSAVE;
-	savedata.mode = PSP_UTILITY_SAVEDATA_AUTOSAVE;
-	savedata.overwrite = 1;
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
-
-#if _PSP_FW_VERSION >= 200
-	oslSetSavedataKey();
-#endif
-	strcpy(savedata.gameName, saveData->gameID);    // First part of the save name, game identifier name
-	strcpy(savedata.saveName, saveData->saveName);  // Second part of the save name, save identifier name
-
-	// List of multiple names
-	// savedata.saveNameList = saveData->nameList;
-
-	strcpy(savedata.fileName, "DATA.BIN");  // name of the data file
-
-	// The dialog writes a copy of the data; without memory for it, no dialog starts
-	if (!oslCopySaveData(saveData)) return;
-
-	strcpy(savedata.sfoParam.title, saveData->gameTitle);
-	strcpy(savedata.sfoParam.savedataTitle, saveData->savedataTitle);
-	strcpy(savedata.sfoParam.detail, saveData->detail);
-	savedata.sfoParam.parentalLevel = 1;
-
-	// No icon1
-	savedata.icon1FileData.buf = NULL;
-	savedata.icon1FileData.bufSize = 0;
-	savedata.icon1FileData.size = 0;
-
-	savedata.pic1FileData.buf = saveData->pic1;
-	savedata.pic1FileData.bufSize = saveData->size_pic1;
-	savedata.pic1FileData.size = saveData->size_pic1;
-
-	savedata.icon0FileData.buf = saveData->icon0;
-	savedata.icon0FileData.bufSize = saveData->size_icon0;
-	savedata.icon0FileData.size = saveData->size_icon0;
-
-	// No snd0
-	savedata.snd0FileData.buf = NULL;
-	savedata.snd0FileData.bufSize = 0;
-	savedata.snd0FileData.size = 0;
-
-	// Set title
-	newData.title = saveData->gameTitle;
-
-	// Set new data
-	savedata.newData = &newData;
-
-	// savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_FIRSTEMPTY;
-	oslStartSaveDialog();
+	oslInitSaveDialogMode(saveData, PSP_UTILITY_SAVEDATA_AUTOSAVE, 0, PSP_UTILITY_SAVEDATA_FOCUS_LATEST);
 }
 
 void oslInitLoadDialog(struct oslSaveLoad *loadData) {
+	if (!loadData) {
+		oslInitMultiLoadDialog(NULL);
+		return;
+	}
 	if (loadData->dialogType == 0) {
 		oslInitMultiLoadDialog(loadData);
 	} else if (loadData->dialogType == 1) {
@@ -278,148 +236,19 @@ void oslInitLoadDialog(struct oslSaveLoad *loadData) {
 }
 
 void oslInitMultiLoadDialog(struct oslSaveLoad *loadData) {
-	oslFreeSaveLoadData();
-	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
-	savedata.base.size = sizeof(SceUtilitySavedataParam);
-
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
-	savedata.base.graphicsThread = 0x11;
-	savedata.base.accessThread = 0x13;
-	savedata.base.fontThread = 0x12;
-	savedata.base.soundThread = 0x10;
-
-	savedata.mode = PSP_UTILITY_SAVEDATA_LISTLOAD;
-	savedata.overwrite = 1;
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
-
-#if _PSP_FW_VERSION >= 200
-	oslSetSavedataKey();
-#endif
-	strcpy(savedata.gameName, loadData->gameID);    // First part of the save name, game identifier name
-	strcpy(savedata.saveName, loadData->saveName);  // Second part of the save name, save identifier name
-
-	// List of multiple names
-	savedata.saveNameList = loadData->nameList;
-
-	strcpy(savedata.fileName, "DATA.BIN");  // name of the data file
-
-	savedata.dataBuf = loadData->data;
-	savedata.dataBufSize = loadData->dataSize;
-	savedata.dataSize = loadData->dataSize;
-
-	sceUtilitySavedataInitStart(&savedata);
-	saveLoadType = OSL_DIALOG_LOAD;
+	oslInitLoadDeleteDialogMode(loadData, PSP_UTILITY_SAVEDATA_LISTLOAD, OSL_DIALOG_LOAD, 1);
 }
 
 void oslInitSingleLoadDialog(struct oslSaveLoad *loadData) {
-	oslFreeSaveLoadData();
-	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
-	savedata.base.size = sizeof(SceUtilitySavedataParam);
-
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
-	savedata.base.graphicsThread = 0x11;
-	savedata.base.accessThread = 0x13;
-	savedata.base.fontThread = 0x12;
-	savedata.base.soundThread = 0x10;
-
-	// savedata.mode = PSP_UTILITY_SAVEDATA_LISTLOAD;
-	savedata.mode = PSP_UTILITY_SAVEDATA_LOAD;
-	savedata.overwrite = 1;
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
-
-#if _PSP_FW_VERSION >= 200
-	oslSetSavedataKey();
-#endif
-	strcpy(savedata.gameName, loadData->gameID);    // First part of the save name, game identifier name
-	strcpy(savedata.saveName, loadData->saveName);  // Second part of the save name, save identifier name
-
-	// List of multiple names
-	// savedata.saveNameList = loadData->nameList;
-
-	strcpy(savedata.fileName, "DATA.BIN");  // name of the data file
-
-	savedata.dataBuf = loadData->data;
-	savedata.dataBufSize = loadData->dataSize;
-	savedata.dataSize = loadData->dataSize;
-
-	sceUtilitySavedataInitStart(&savedata);
-	saveLoadType = OSL_DIALOG_LOAD;
+	oslInitLoadDeleteDialogMode(loadData, PSP_UTILITY_SAVEDATA_LOAD, OSL_DIALOG_LOAD, 0);
 }
 
 void oslInitAutoLoadDialog(struct oslSaveLoad *loadData) {
-	oslFreeSaveLoadData();
-	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
-	savedata.base.size = sizeof(SceUtilitySavedataParam);
-
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
-	savedata.base.graphicsThread = 0x11;
-	savedata.base.accessThread = 0x13;
-	savedata.base.fontThread = 0x12;
-	savedata.base.soundThread = 0x10;
-
-	// savedata.mode = PSP_UTILITY_SAVEDATA_LISTLOAD;
-	savedata.mode = PSP_UTILITY_SAVEDATA_AUTOLOAD;
-	savedata.overwrite = 1;
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
-
-#if _PSP_FW_VERSION >= 200
-	oslSetSavedataKey();
-#endif
-	strcpy(savedata.gameName, loadData->gameID);    // First part of the save name, game identifier name
-	strcpy(savedata.saveName, loadData->saveName);  // Second part of the save name, save identifier name
-
-	// List of multiple names
-	// savedata.saveNameList = loadData->nameList;
-
-	strcpy(savedata.fileName, "DATA.BIN");  // name of the data file
-
-	savedata.dataBuf = loadData->data;
-	savedata.dataBufSize = loadData->dataSize;
-	savedata.dataSize = loadData->dataSize;
-
-	sceUtilitySavedataInitStart(&savedata);
-	saveLoadType = OSL_DIALOG_LOAD;
+	oslInitLoadDeleteDialogMode(loadData, PSP_UTILITY_SAVEDATA_AUTOLOAD, OSL_DIALOG_LOAD, 0);
 }
 
 void oslInitDeleteDialog(struct oslSaveLoad *deleteData) {
-	oslFreeSaveLoadData();
-	memset(&savedata, 0, sizeof(SceUtilitySavedataParam));
-	savedata.base.size = sizeof(SceUtilitySavedataParam);
-
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE, &savedata.base.language);
-	sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_UNKNOWN, &savedata.base.buttonSwap);
-	savedata.base.graphicsThread = 0x11;
-	savedata.base.accessThread = 0x13;
-	savedata.base.fontThread = 0x12;
-	savedata.base.soundThread = 0x10;
-
-	// savedata.mode = PSP_UTILITY_SAVEDATA_LISTLOAD;
-	savedata.mode = PSP_UTILITY_SAVEDATA_LISTDELETE;
-	savedata.overwrite = 1;
-	savedata.focus = PSP_UTILITY_SAVEDATA_FOCUS_LATEST; // Set initial focus to the newest file (for loading)
-
-#if _PSP_FW_VERSION >= 200
-	oslSetSavedataKey();
-#endif
-	strcpy(savedata.gameName, deleteData->gameID);  // First part of the save name, game identifier name
-	strcpy(savedata.saveName, deleteData->saveName);        // Second part of the save name, save identifier name
-
-	// List of multiple names
-	// char nameList[][20] = {"",""};
-	// strcpy(nameList[0][0],deleteData->saveName);
-	savedata.saveNameList = deleteData->nameList;
-
-	strcpy(savedata.fileName, "DATA.BIN");  // name of the data file
-
-	savedata.dataBuf = deleteData->data;
-	savedata.dataBufSize = deleteData->dataSize;
-	savedata.dataSize = deleteData->dataSize;
-
-	sceUtilitySavedataInitStart(&savedata);
-	saveLoadType = OSL_DIALOG_DELETE;
+	oslInitLoadDeleteDialogMode(deleteData, PSP_UTILITY_SAVEDATA_LISTDELETE, OSL_DIALOG_DELETE, 1);
 }
 
 void oslDrawSaveLoad() {
@@ -454,6 +283,8 @@ int oslSaveLoadGetResult() {
 }
 
 void oslEndSaveLoadDialog() {
+	if (oslSaveLoadIsBusy())
+		return;
 	saveLoadType = OSL_DIALOG_NONE;
 	oslFreeSaveLoadData();
 }
