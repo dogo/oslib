@@ -9,6 +9,7 @@
 #include <pspnet_adhoc.h>
 #include <pspnet_adhocctl.h>
 #include <pspnet_adhocmatching.h>
+#include <psputility_netmodules.h>
 #include <psputility_sysparam.h>
 #include <string.h>
 
@@ -17,8 +18,8 @@
 static int state = ADHOC_UNINIT;
 static u8 myMacAddress[8];
 static struct productStruct product;
-static int matchingHD = 0;
-static int pdpHD = 0;
+static int matchingHD = -1;
+static int pdpHD = -1;
 static int port = 0;
 
 // Entries never move, so a remotePsp pointer keeps naming the same PSP; one that
@@ -34,26 +35,34 @@ int _getMacAddress() {
 	return sceWlanGetEtherAddr(myMacAddress);
 }
 
-int _loadModule(const char *prx, int mode) {
-	return pspSdkLoadStartModule(prx, mode);
+#define ADHOC_MODULE_COUNT 2
+#define OSL_NET_MODULE_ALREADY_LOADED ((int)0x80110802)
+
+static const int adhocNetModules[ADHOC_MODULE_COUNT] = {
+	PSP_NET_MODULE_COMMON,
+	PSP_NET_MODULE_ADHOC,
+};
+static int adhocModulesLoaded[ADHOC_MODULE_COUNT] = { 0, 0 };
+
+static void _unloadModules(void) {
+	for (int i = ADHOC_MODULE_COUNT - 1; i >= 0; i--) {
+		if (!adhocModulesLoaded[i]) continue;
+		if (sceUtilityUnloadNetModule(adhocNetModules[i]) >= 0)
+			adhocModulesLoaded[i] = 0;
+	}
 }
 
-int _loadModules() {
-	int ret;
-	ret = _loadModule("flash0:/kd/ifhandle.prx", PSP_MEMORY_PARTITION_KERNEL);
-	if (ret < 0) return -1;
-	ret = _loadModule("flash0:/kd/memab.prx", PSP_MEMORY_PARTITION_KERNEL);
-	if (ret < 0) return -1;
-	ret = _loadModule("flash0:/kd/pspnet_adhoc_auth.prx", PSP_MEMORY_PARTITION_KERNEL);
-	if (ret < 0) return -1;
-	ret = _loadModule("flash0:/kd/pspnet.prx", PSP_MEMORY_PARTITION_USER);
-	if (ret < 0) return -1;
-	ret = _loadModule("flash0:/kd/pspnet_adhoc.prx", PSP_MEMORY_PARTITION_USER);
-	if (ret < 0) return -1;
-	ret = _loadModule("flash0:/kd/pspnet_adhocctl.prx", PSP_MEMORY_PARTITION_USER);
-	if (ret < 0) return -1;
-	ret = _loadModule("flash0:/kd/pspnet_adhoc_matching.prx", PSP_MEMORY_PARTITION_USER);
-	if (ret < 0) return -1;
+static int _loadModules(void) {
+	for (int i = 0; i < ADHOC_MODULE_COUNT; i++) {
+		if (adhocModulesLoaded[i]) continue;
+		int ret = sceUtilityLoadNetModule(adhocNetModules[i]);
+		if (ret == 0) {
+			adhocModulesLoaded[i] = 1;
+		} else if (ret != OSL_NET_MODULE_ALREADY_LOADED) {
+			_unloadModules();
+			return -1;
+		}
+	}
 	return 0;
 }
 
@@ -74,16 +83,16 @@ int _adhocctlConnect() {
 	return sceNetAdhocctlConnect(NULL);
 }
 
-void _adhocctlState() {
-	int encore = 1, s;
-	while (encore) {
-		sceNetAdhocctlGetState(&s);
-		if (s == 1) {
-			encore = 0; /* connected */
-		} else {
-			sceKernelDelayThread(50 * 1000); // 50ms
-		}
+static int _adhocctlState(void) {
+	for (int attempt = 0; attempt < 200; attempt++) {
+		if (sceWlanDevIsPowerOn() != 1) return ADHOC_ERROR_WLAN;
+		int s = 0;
+		int ret = sceNetAdhocctlGetState(&s);
+		if (ret < 0) return ret;
+		if (s == 1) return 0;
+		sceKernelDelayThread(50 * 1000);
 	}
+	return -1;
 }
 
 int _pdpCreate() {
@@ -108,7 +117,9 @@ int _startMatching() {
 	return sceNetAdhocMatchingStart(matchingHD, 0x10, 0x2000, 0x10, 0x2000, strlen(name), name);
 }
 
-struct remotePsp *_findSlotByMacAddress(const u8 aMacAddress[6]) {
+// Peer table helpers require interrupts to be suspended by the caller.
+static struct remotePsp *_findSlotByMacAddress(const u8 aMacAddress[6]) {
+	if (aMacAddress == NULL) return NULL;
 	int i = 0;
 	for ( i = 0; i < usedRemotePSPSlots; i++) {
 		if (memcmp(aMacAddress, allRemotePSP[i].macAddress, 6 * sizeof(u8)) == 0)
@@ -117,12 +128,12 @@ struct remotePsp *_findSlotByMacAddress(const u8 aMacAddress[6]) {
 	return NULL;
 }
 
-struct remotePsp *_findByMacAddress(const u8 aMacAddress[6]) {
+static struct remotePsp *_findByMacAddress(const u8 aMacAddress[6]) {
 	struct remotePsp *pPsp = _findSlotByMacAddress(aMacAddress);
 	return (pPsp != NULL && pPsp->connectionState != OSL_ADHOC_DISCONNECTED) ? pPsp : NULL;
 }
 
-struct remotePsp *_findByState(int remotePspState) {
+static struct remotePsp *_findByState(int remotePspState) {
 	int i = 0;
 	for ( i = 0; i < usedRemotePSPSlots; i++) {
 		if (allRemotePSP[i].connectionState == remotePspState)
@@ -131,7 +142,7 @@ struct remotePsp *_findByState(int remotePspState) {
 	return NULL;
 }
 
-struct remotePsp *_newSlot(const u8 aMacAddress[6]) {
+static struct remotePsp *_newSlot(const u8 aMacAddress[6]) {
 	int i = 0;
 	struct remotePsp *pPsp = _findSlotByMacAddress(aMacAddress); // a PSP coming back gets its old slot
 	if (pPsp != NULL) return pPsp;
@@ -145,7 +156,9 @@ struct remotePsp *_newSlot(const u8 aMacAddress[6]) {
 }
 
 void _matchingCB(int unk1, int event, unsigned char *macSource, int size, void *data) {
-	struct remotePsp *pPsp = _findByMacAddress( (u8 *)macSource);
+	if (macSource == NULL) return;
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	struct remotePsp *pPsp = _findByMacAddress(macSource);
 
 	switch (event) {
 	case MATCHING_JOINED: // A psp has joined
@@ -162,7 +175,7 @@ void _matchingCB(int unk1, int event, unsigned char *macSource, int size, void *
 	case MATCHING_DISCONNECT: // A psp has given up
 		if (pPsp != NULL) {
 			pPsp->connectionState = OSL_ADHOC_DISCONNECTED;
-			allRemotePSPCount--;
+			if (allRemotePSPCount > 0) allRemotePSPCount--;
 		}
 		break;
 	case MATCHING_SELECTED: // A PSP has selected me
@@ -191,12 +204,22 @@ void _matchingCB(int unk1, int event, unsigned char *macSource, int size, void *
 		}
 		break;
 	}
+	sceKernelCpuResumeIntr(flags);
+}
+
+static void _resetPeers(void) {
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	allRemotePSPCount = 0;
+	usedRemotePSPSlots = 0;
+	memset(allRemotePSP, 0, sizeof(allRemotePSP));
+	sceKernelCpuResumeIntr(flags);
 }
 
 ////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Public functions:
 ////////////////////////////////////////////////////////////////////////////////////////////////////////
 int oslAdhocInit(char *productID) {
+	if (productID == NULL) return ADHOC_ERROR_CTL_INIT;
 	if (state != ADHOC_UNINIT) return 0;
 
 	memset(myMacAddress, 0, 8 * sizeof(u8));
@@ -206,11 +229,7 @@ int oslAdhocInit(char *productID) {
 	memcpy(product.product, productID, strnlen(productID, sizeof(product.product)));
 
 	product.unknown = 0;
-	matchingHD = -1;
-	pdpHD = -1;
-	port = 0x309;
-	allRemotePSPCount = 0;
-	usedRemotePSPSlots = 0;
+	_resetPeers();
 
 	if (sceWlanDevIsPowerOn() != 1)
 		return ADHOC_ERROR_WLAN;
@@ -218,13 +237,14 @@ int oslAdhocInit(char *productID) {
 	if (_getMacAddress() < 0)
 		return ADHOC_ERROR_MAC;
 
-	_loadModules();
-
-	if (_libNetInit() < 0)
-		return ADHOC_ERROR_NET_INIT;
+	if (_loadModules() < 0) return ADHOC_ERROR_MODULES;
 
 	// oslAdhocTerm() only runs once fully initialized, so undo a partial init here
 	int ret;
+	if (_libNetInit() < 0) {
+		ret = ADHOC_ERROR_NET_INIT;
+		goto unload_modules;
+	}
 	if (_libAdhocInit() < 0) {
 		ret = ADHOC_ERROR_INIT;
 		goto net_term;
@@ -240,7 +260,12 @@ int oslAdhocInit(char *productID) {
 		goto ctl_term;
 	}
 
-	_adhocctlState();
+	if (_adhocctlState() < 0) {
+		ret = ADHOC_ERROR_CTL_CONNECT;
+		goto ctl_disconnect;
+	}
+
+	port = 0x309;
 
 	if (_pdpCreate() < 0) {
 		ret = ADHOC_ERROR_PDP_CREATE;
@@ -279,6 +304,10 @@ adhoc_term:
 	sceNetAdhocTerm();
 net_term:
 	sceNetTerm();
+unload_modules:
+	_unloadModules();
+	_resetPeers();
+	port = 0;
 	matchingHD = -1;
 	pdpHD = -1;
 	return ret;
@@ -289,114 +318,179 @@ u8 *oslAdhocGetMacAddress() {
 }
 
 int oslAdhocGetRemotePspCount() {
-	return allRemotePSPCount;
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	int count = allRemotePSPCount;
+	sceKernelCpuResumeIntr(flags);
+	return count;
 }
 
 struct remotePsp *oslAdhocGetPspByMacAddress(const u8 aMacAddress[6]) {
-	return _findByMacAddress(aMacAddress);
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	struct remotePsp *peer = _findByMacAddress(aMacAddress);
+	sceKernelCpuResumeIntr(flags);
+	return peer;
 }
 
 struct remotePsp *oslAdhocFindRemotePspByMacAddress(const u8 aMacAddress[6]) {
-	return _findByMacAddress(aMacAddress);
+	return oslAdhocGetPspByMacAddress(aMacAddress);
 }
 
 struct remotePsp *oslAdhocGetPspByIndex(int index) {
-	int i = 0;
-	for ( i = 0; i < usedRemotePSPSlots; i++) {
-		if (allRemotePSP[i].connectionState != OSL_ADHOC_DISCONNECTED && index-- == 0)
-			return &allRemotePSP[i];
+	if (index < 0) return NULL;
+
+	struct remotePsp *peer = NULL;
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	for (int i = 0; i < usedRemotePSPSlots; i++) {
+		if (allRemotePSP[i].connectionState != OSL_ADHOC_DISCONNECTED && index-- == 0) {
+			peer = &allRemotePSP[i];
+			break;
+		}
 	}
-	return NULL;
+	sceKernelCpuResumeIntr(flags);
+	return peer;
 }
 
 int oslAdhocRequestConnection(struct remotePsp *aPsp, int timeOut, int (*requestConnectionCB)(int aPspState)) {
-	// oslAdhocGetPspByIndex() returns NULL for an unknown index, and the loop
-	// below already guards against it, so reject it before the first use too.
-	if (aPsp == NULL) return -1;
+	if (aPsp == NULL || state != ADHOC_INIT) return -1;
 
-	int ret = sceNetAdhocMatchingSelectTarget(matchingHD, (unsigned char *)aPsp->macAddress, 0, 0);
+	u8 targetMac[6];
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	int connState = aPsp->connectionState;
+	memcpy(targetMac, aPsp->macAddress, sizeof(targetMac));
+	sceKernelCpuResumeIntr(flags);
+	if (connState == OSL_ADHOC_DISCONNECTED) return -1;
+
+	int ret = sceNetAdhocMatchingSelectTarget(matchingHD, targetMac, 0, 0);
 	if (ret < 0) return ret;
 
-	int quit = 0;
 	// The firmware's time_t is 32 bits: the high word of newlib's 64-bit one is never set
 	u32 startTime = (u32)sceKernelLibcTime(NULL);
 
-	while (!quit) {
-		if (aPsp->connectionState == OSL_ADHOC_DISCONNECTED)
-			return -1;
+	for (;;) {
+		flags = sceKernelCpuSuspendIntr();
+		connState = aPsp->connectionState;
+		int samePeer = memcmp(targetMac, aPsp->macAddress, sizeof(targetMac)) == 0;
+		sceKernelCpuResumeIntr(flags);
+		if (!samePeer || connState == OSL_ADHOC_DISCONNECTED) return -1;
 
-		if (requestConnectionCB != NULL)
-			quit = requestConnectionCB(aPsp->connectionState);
+		int quit = requestConnectionCB != NULL && requestConnectionCB(connState);
 
-		// connection accepted
-		if ((aPsp->connectionState == OSL_ADHOC_ACCEPTED) || (aPsp->connectionState == OSL_ADHOC_ESTABLISHED)) return aPsp->connectionState;
+		flags = sceKernelCpuSuspendIntr();
+		connState = aPsp->connectionState;
+		samePeer = memcmp(targetMac, aPsp->macAddress, sizeof(targetMac)) == 0;
+		int rejected = samePeer && connState == OSL_ADHOC_REJECTED;
+		if (rejected) aPsp->connectionState = OSL_ADHOC_JOINED;
+		sceKernelCpuResumeIntr(flags);
 
-		// connection not accepted
-		if (aPsp->connectionState == OSL_ADHOC_REJECTED) {
-			aPsp->connectionState = OSL_ADHOC_JOINED; // reset the state flag
-			return aPsp->connectionState;
-		}
-		if (timeOut > 0 && (u32)sceKernelLibcTime(NULL) - startTime >= (u32)timeOut)
+		if (!samePeer || connState == OSL_ADHOC_DISCONNECTED) return -1;
+		if (rejected) return OSL_ADHOC_JOINED;
+		if (connState == OSL_ADHOC_ACCEPTED || connState == OSL_ADHOC_ESTABLISHED)
+			return connState;
+		if (quit || (timeOut > 0 && (u32)sceKernelLibcTime(NULL) - startTime >= (u32)timeOut))
 			break;
-		sceKernelDelayThread(1000 * 1000); // 1 sec
+		sceKernelDelayThread(1000 * 1000);
 	}
 	return -1;
 }
 
+static void _copyPeerMac(const struct remotePsp *peer, u8 mac[6]) {
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	memcpy(mac, peer->macAddress, 6);
+	sceKernelCpuResumeIntr(flags);
+}
+
 int oslAdhocSendData(struct remotePsp *pPsp, void *data, int lenData) {
-	return sceNetAdhocPdpSend(pdpHD, pPsp->macAddress, port, data, lenData, 0, 0);
+	if (state != ADHOC_INIT || pPsp == NULL || lenData < 0 || (lenData > 0 && data == NULL))
+		return -1;
+
+	u8 destMac[6];
+	_copyPeerMac(pPsp, destMac);
+	return sceNetAdhocPdpSend(pdpHD, destMac, port, data, (unsigned int)lenData, 0, 0);
 }
 
 int oslAdhocReceiveData(struct remotePsp *pPsp, void *data, int maxLen) {
+	if (state != ADHOC_INIT || pPsp == NULL || data == NULL || maxLen <= 0)
+		return -1;
+
 	pdpStatStruct aStat;
-	aStat.next = NULL;
-	int sizeStat = sizeof(pdpStatStruct);
-	unsigned int sizeData = maxLen;
-	u8 sourceMac[8];
+	memset(&aStat, 0, sizeof(aStat));
+	int sizeStat = sizeof(aStat);
+	unsigned int sizeData = (unsigned int)maxLen;
+	u8 sourceMac[8] = { 0 };
+	u8 peerMac[6];
+	_copyPeerMac(pPsp, peerMac);
 
 	int ret = sceNetAdhocGetPdpStat(&sizeStat, &aStat);
 	if (ret < 0) return ret;
 
 	// rcvdData is everything queued; one recv returns one datagram, from any PSP
 	if (aStat.rcvdData == 0) return 0;
-	ret = sceNetAdhocPdpRecv(pdpHD, sourceMac, &(aStat.port), data, &sizeData, 0, 1);
-	if (ret < 0)
-		return ret;
-	if (memcmp(sourceMac, pPsp->macAddress, 6 * sizeof(u8)) != 0)
+	ret = sceNetAdhocPdpRecv(pdpHD, sourceMac, &aStat.port, data, &sizeData, 0, 1);
+	if (ret < 0) return ret;
+	if (sizeData > (unsigned int)maxLen) return -1;
+	if (memcmp(sourceMac, peerMac, sizeof(peerMac)) != 0)
 		return 0; // sent by another PSP: dropped
-	return sizeData;
+	return (int)sizeData;
 }
 
 struct remotePsp *oslAdhocGetConnectionRequest() {
-	return _findByState(OSL_ADHOC_SELECTED);
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	struct remotePsp *peer = _findByState(OSL_ADHOC_SELECTED);
+	sceKernelCpuResumeIntr(flags);
+	return peer;
 }
 
 void oslAdhocRejectConnection(struct remotePsp *aPsp) {
-	sceNetAdhocMatchingCancelTarget(matchingHD, (unsigned char *)aPsp->macAddress);
-	aPsp->connectionState = OSL_ADHOC_JOINED;
+	if (aPsp == NULL || state != ADHOC_INIT) return;
+
+	u8 targetMac[6];
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	int connState = aPsp->connectionState;
+	memcpy(targetMac, aPsp->macAddress, sizeof(targetMac));
+	sceKernelCpuResumeIntr(flags);
+	if (connState == OSL_ADHOC_DISCONNECTED) return;
+
+	sceNetAdhocMatchingCancelTarget(matchingHD, targetMac);
+
+	flags = sceKernelCpuSuspendIntr();
+	if (aPsp->connectionState != OSL_ADHOC_DISCONNECTED &&
+	    memcmp(targetMac, aPsp->macAddress, sizeof(targetMac)) == 0)
+		aPsp->connectionState = OSL_ADHOC_JOINED;
+	sceKernelCpuResumeIntr(flags);
 }
 
 void oslAdhocAcceptConnection(struct remotePsp *aPsp) {
-	sceNetAdhocMatchingSelectTarget(matchingHD, (unsigned char *)aPsp->macAddress, 0, 0);
+	if (aPsp == NULL || state != ADHOC_INIT) return;
+
+	u8 targetMac[6];
+	unsigned int flags = sceKernelCpuSuspendIntr();
+	int connState = aPsp->connectionState;
+	memcpy(targetMac, aPsp->macAddress, sizeof(targetMac));
+	sceKernelCpuResumeIntr(flags);
+	if (connState == OSL_ADHOC_DISCONNECTED) return;
+
+	sceNetAdhocMatchingSelectTarget(matchingHD, targetMac, 0, 0);
 }
 
 void oslAdhocTerm() {
 	if (state != ADHOC_INIT) return;
 
-	sceNetAdhocctlDisconnect();
-	sceNetAdhocPdpDelete(pdpHD, 0);
 	sceNetAdhocMatchingStop(matchingHD);
 	sceNetAdhocMatchingDelete(matchingHD);
 	sceNetAdhocMatchingTerm();
+	sceNetAdhocPdpDelete(pdpHD, 0);
+	sceNetAdhocctlDisconnect();
 	sceNetAdhocctlTerm();
 	sceNetAdhocTerm();
 	sceNetTerm();
+	_unloadModules();
 
 	memset(myMacAddress, 0, 8 * sizeof(u8));
-	matchingHD = 0;
-	pdpHD = 0;
+	matchingHD = -1;
+	pdpHD = -1;
 	port = 0;
 	state = ADHOC_UNINIT;
+	_resetPeers();
 }
 
 int oslAdhocGetState() {
