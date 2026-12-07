@@ -329,6 +329,7 @@ int oslResolveAddress(char *address, char *resolvedIP) {
 	if (!host || !host->h_addr_list || host->h_length != (int)sizeof(struct in_addr))
 		return OSL_ERR_RESOLVER_RESOLVING;
 
+	// Use memcpy via uintptr_t: host gethostbyname() (e.g. macOS) may return an unaligned h_addr_list
 	char *addrPtr = NULL;
 	memcpy(&addrPtr, (const void *)(uintptr_t)host->h_addr_list, sizeof(addrPtr));
 	if (!addrPtr)

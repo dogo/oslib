@@ -9,6 +9,8 @@ static int failStartAt = -1;
 static int failUnloadOnce = 0;
 static int failBusStart = 0;
 static int failStorStart = 0;
+static int failBusStopOnce = 0;
+static int failStorStopOnce = 0;
 static int failSetCapacity = 0;
 
 static int nextModId = 100;
@@ -30,6 +32,8 @@ static void resetStubs(void) {
 	failUnloadOnce = 0;
 	failBusStart = 0;
 	failStorStart = 0;
+	failBusStopOnce = 0;
+	failStorStopOnce = 0;
 	failSetCapacity = 0;
 	nextModId = 100;
 	loadedCount = 0;
@@ -140,11 +144,19 @@ int sceUsbStop(const char *driverName, int size, void *args) {
 	(void)size; (void)args;
 	if (strcmp(driverName, PSP_USBBUS_DRIVERNAME) == 0) {
 		if (!busRunning) badDriverStops++;
+		if (failBusStopOnce) {
+			failBusStopOnce = 0;
+			return -1;
+		}
 		busRunning = 0;
 		return 0;
 	}
 	if (strcmp(driverName, PSP_USBSTOR_DRIVERNAME) == 0) {
 		if (!storRunning) badDriverStops++;
+		if (failStorStopOnce) {
+			failStorStopOnce = 0;
+			return -1;
+		}
 		storRunning = 0;
 		return 0;
 	}
@@ -261,6 +273,69 @@ static void testUnloadFailureRetainsId(void) {
 	CHECK_EQ(loadedCount, 0);
 }
 
+static void testDriverStopFailureRetainsState(void) {
+	resetStubs();
+	CHECK_EQ(oslInitUsbStorage(), 0);
+	CHECK_EQ(busRunning, 1);
+	CHECK_EQ(storRunning, 1);
+
+	// Transient sceUsbStop failure during deinit: keep modules resident while driver runs
+	failStorStopOnce = 1;
+	CHECK(oslDeinitUsbStorage() < 0);
+	CHECK_EQ(storRunning, 1);
+	CHECK_EQ(busRunning, 0);
+	CHECK_EQ(loadedCount, 8);
+
+	// Retry deinit stops the still-running storage driver and then unloads modules
+	CHECK_EQ(oslDeinitUsbStorage(), 0);
+	CHECK_EQ(storRunning, 0);
+	CHECK_EQ(busRunning, 0);
+	CHECK_EQ(loadedCount, 0);
+	CHECK_EQ(badDriverStops, 0);
+
+	// Transient sceUsbStop failure during init rollback (stor start fails, bus stop fails)
+	resetStubs();
+	failStorStart = 1;
+	failBusStopOnce = 1;
+	CHECK_EQ(oslInitUsbStorage(), -7);
+	CHECK_EQ(busRunning, 1);
+	CHECK_EQ(storRunning, 0);
+	CHECK_EQ(loadedCount, 8);
+	CHECK_EQ(oslDeinitUsbStorage(), 0);
+	CHECK_EQ(busRunning, 0);
+	CHECK_EQ(loadedCount, 0);
+	CHECK_EQ(badDriverStops, 0);
+
+	// SetCapacity (-8) rollback where both driver stops fail:
+	// modules stay resident, and subsequent init must not falsely report success
+	resetStubs();
+	failSetCapacity = 1;
+	failStorStopOnce = 1;
+	failBusStopOnce = 1;
+	CHECK_EQ(oslInitUsbStorage(), -8);
+	CHECK_EQ(busRunning, 1);
+	CHECK_EQ(storRunning, 1);
+	CHECK_EQ(loadedCount, 8);
+
+	// If stop still fails on re-init teardown, init must fail instead of returning 0
+	failSetCapacity = 0;
+	failStorStopOnce = 1;
+	CHECK_EQ(oslInitUsbStorage(), -1);
+	CHECK_EQ(storRunning, 1);
+	CHECK_EQ(loadedCount, 8);
+
+	// Once stop succeeds, re-init tears down cleanly and completes full initialization
+	CHECK_EQ(oslInitUsbStorage(), 0);
+	CHECK_EQ(busRunning, 1);
+	CHECK_EQ(storRunning, 1);
+	CHECK_EQ(loadedCount, 8);
+	CHECK_EQ(oslDeinitUsbStorage(), 0);
+	CHECK_EQ(busRunning, 0);
+	CHECK_EQ(storRunning, 0);
+	CHECK_EQ(loadedCount, 0);
+	CHECK_EQ(badDriverStops, 0);
+}
+
 static void testFullLifecycleAndDoubleDeinit(void) {
 	resetStubs();
 	CHECK_EQ(oslInitUsbStorage(), 0);
@@ -298,6 +373,7 @@ int main(void) {
 	testDeinitBeforeInit();
 	testPartialFailures();
 	testUnloadFailureRetainsId();
+	testDriverStopFailureRetainsState();
 	testFullLifecycleAndDoubleDeinit();
 	return TEST_RESULT();
 }

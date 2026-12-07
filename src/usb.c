@@ -3,10 +3,11 @@
 #include "oslib.h"
 #include "usb.h"
 
-// Global variable to store module IDs (-1 indicates not loaded)
-SceUID modules[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
+// Module IDs (-1 indicates not loaded) and driver/init state
+static SceUID modules[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 static int usbBusStarted = 0;
 static int usbStorStarted = 0;
+static int usbReady = 0;
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // Private functions
@@ -26,6 +27,27 @@ static int oslStopUnloadModule(SceUID *modID) {
 	return res;
 }
 
+static int oslStopUsbDrivers(void) {
+	int err = 0;
+	if (usbStorStarted) {
+		int res = sceUsbStop(PSP_USBSTOR_DRIVERNAME, 0, 0);
+		if (res == 0) {
+			usbStorStarted = 0;
+		} else if (err == 0) {
+			err = res;
+		}
+	}
+	if (usbBusStarted) {
+		int res = sceUsbStop(PSP_USBBUS_DRIVERNAME, 0, 0);
+		if (res == 0) {
+			usbBusStarted = 0;
+		} else if (err == 0) {
+			err = res;
+		}
+	}
+	return err;
+}
+
 static int oslUnloadUsbModules(void) {
 	int err = 0;
 	for (int i = 7; i >= 0; i--) {
@@ -37,6 +59,13 @@ static int oslUnloadUsbModules(void) {
 		}
 	}
 	return err;
+}
+
+static int oslUsbTeardown(void) {
+	int err = oslStopUsbDrivers();
+	if (err != 0)
+		return err; // keep modules resident while a driver is still running
+	return oslUnloadUsbModules();
 }
 
 static int oslLoadStartKernelModule(const char *path, SceUID *outModId) {
@@ -72,12 +101,12 @@ static int oslLoadStartKernelModule(const char *path, SceUID *outModId) {
 int oslInitUsbStorage() {
 	u32 retVal = 0;
 
-	if (usbBusStarted && usbStorStarted) {
+	if (usbReady) {
 		return 0;
 	}
 
-	// Clean up any modules retained from an earlier failed unload before re-initializing
-	if (oslUnloadUsbModules() < 0) {
+	// Clean up any drivers/modules retained from an earlier failed teardown before re-initializing
+	if (oslUsbTeardown() != 0) {
 		return -1;
 	}
 
@@ -105,7 +134,7 @@ int oslInitUsbStorage() {
 	// Start USB bus driver
 	retVal = sceUsbStart(PSP_USBBUS_DRIVERNAME, 0, 0);
 	if (retVal != 0) {
-		oslUnloadUsbModules();
+		oslUsbTeardown();
 		return -6; // Error starting USB bus driver
 	}
 	usbBusStarted = 1;
@@ -113,9 +142,7 @@ int oslInitUsbStorage() {
 	// Start USB storage driver
 	retVal = sceUsbStart(PSP_USBSTOR_DRIVERNAME, 0, 0);
 	if (retVal != 0) {
-		sceUsbStop(PSP_USBBUS_DRIVERNAME, 0, 0);
-		usbBusStarted = 0;
-		oslUnloadUsbModules();
+		oslUsbTeardown();
 		return -7; // Error starting USB storage driver
 	}
 	usbStorStarted = 1;
@@ -123,14 +150,11 @@ int oslInitUsbStorage() {
 	// Set the USB storage capacity (e.g., 8 MB)
 	retVal = sceUsbstorBootSetCapacity(0x800000);
 	if (retVal != 0) {
-		sceUsbStop(PSP_USBSTOR_DRIVERNAME, 0, 0);
-		usbStorStarted = 0;
-		sceUsbStop(PSP_USBBUS_DRIVERNAME, 0, 0);
-		usbBusStarted = 0;
-		oslUnloadUsbModules();
+		oslUsbTeardown();
 		return -8; // Error setting USB storage capacity
 	}
 
+	usbReady = 1;
 	return 0;
 }
 
@@ -148,6 +172,8 @@ int oslStopUsbStorage() {
 }
 
 int oslDeinitUsbStorage() {
+	usbReady = 0;
+
 	// Stop USB storage if it is still active
 	if (usbBusStarted || usbStorStarted) {
 		unsigned long state = oslGetUsbState();
@@ -156,16 +182,6 @@ int oslDeinitUsbStorage() {
 		}
 	}
 
-	// Stop USB drivers that were started
-	if (usbStorStarted) {
-		sceUsbStop(PSP_USBSTOR_DRIVERNAME, 0, 0);
-		usbStorStarted = 0;
-	}
-	if (usbBusStarted) {
-		sceUsbStop(PSP_USBBUS_DRIVERNAME, 0, 0);
-		usbBusStarted = 0;
-	}
-
-	// Stop and unload all loaded modules in reverse order
-	return oslUnloadUsbModules();
+	// Stop USB drivers and unload loaded modules only once all drivers have stopped
+	return oslUsbTeardown();
 }
