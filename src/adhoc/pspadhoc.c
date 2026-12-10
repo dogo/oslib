@@ -165,11 +165,13 @@ void _matchingCB(int unk1, int event, unsigned char *macSource, int size, void *
 	    (pPsp = _newSlot(macSource)) != NULL) {
 		memset(pPsp, 0, sizeof(*pPsp));
 		memcpy(pPsp->macAddress, macSource, 6 * sizeof(u8));
-		// a hello's data is the nickname, size bytes, not NUL-terminated
-		if (event == MATCHING_JOINED && data != NULL && size > 0)
-			memcpy(pPsp->name, data, size < (int)sizeof(pPsp->name) ? size : (int)sizeof(pPsp->name) - 1);
 		pPsp->connectionState = OSL_ADHOC_JOINED;
 		allRemotePSPCount++;
+	}
+	// A hello's data is the nickname, size bytes, not NUL-terminated. It also names a PSP whose request came first.
+	if (pPsp != NULL && event == MATCHING_JOINED && pPsp->name[0] == '\0' && data != NULL && size > 0) {
+		memset(pPsp->name, 0, sizeof(pPsp->name));
+		memcpy(pPsp->name, data, size < (int)sizeof(pPsp->name) ? size : (int)sizeof(pPsp->name) - 1);
 	}
 
 	switch (event) {

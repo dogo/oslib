@@ -639,7 +639,8 @@ static void test_request_from_unknown_psp(void) {
 	CHECK_EQ(bob->connectionState, OSL_ADHOC_SELECTED);
 	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
 	CHECK(oslAdhocGetPspByIndex(0) == bob);
-	join(0xB2, "Bob", 3); // its hello coming later keeps the request
+	join(0xB2, "Bob", 3); // its hello coming later keeps the request and brings the nickname
+	CHECK(strcmp(bob->name, "Bob") == 0);
 	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
 	CHECK_EQ(bob->connectionState, OSL_ADHOC_SELECTED);
 	peerEvent(MATCHING_ACCEPTED, 0xC3); // other events from an unknown PSP still add nothing
