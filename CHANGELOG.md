@@ -1,3 +1,23 @@
+## Version 1.7.0
+
+Added: intraFontSJIS is built into libosl.a<br>
+Added: Host tests for ad hoc, network, USB, dialogs, keys, text, VFPU, images, PNG, GIF and intraFont SJIS; on-device tests for the VFPU and ad hoc init<br>
+Fixed: VFPU instruction encodings, and oslSin/oslCos/oslVfpu_sinf/oslVfpu_cosf sharing one global buffer between threads<br>
+Fixed: Audio races between channels, teardown and the power callback (use-after-free on standby); a playSound hook can cancel channel startup<br>
+Fixed: WAV, BGM, MP3 (ID3/EA3 tags) and AT3 parsing and decoding of malformed files; MOD leaking on delete<br>
+Fixed: Image allocation size overflow, PNG offsets and palette length, JPEG cache-line rounding and error handling, SFont PNG loader, PNG writer<br>
+Fixed: GIF loader hardened; giflib updated to 6.1.3+ and trimmed to the decoder<br>
+Fixed: Text boxes overflowing, splitting words and indexing with signed chars; console scroll<br>
+Fixed: Depth test state, freeing VRAM images, VRAM manager bounds and address wraparound<br>
+Fixed: VirtualFile open/close, line reader and removal of files from the list<br>
+Fixed: Save/load, message, network config, browser and OSK dialogs: busy dialogs, out-of-memory and snapshot handling<br>
+Fixed: Ad hoc: modules now loaded through sceUtilityLoadNetModule, peer table races, bounded wait for the group, init rolled back on failure<br>
+Fixed: Network: module load errors, oslGetNetConfigs skipping the last profile, socket helpers, FD_SETSIZE in select<br>
+Fixed: USB storage modules and drivers kept consistent when starting or stopping fails<br>
+Updated: OSL_KEYLIST and OSL_REMOTEKEYLIST bit fields are unsigned: a pressed key reads 1, not -1<br>
+Updated: oslDeinitUsbStorage returns an error code; oslConnectToAP returns OSL_USER_ABORTED when it stops without connecting<br>
+Updated: libintraFont submodule to 128fe24<br>
+
 ## Version 1.6.0
 
 Added: oslAudioSetSoundFilename, to remember a streamed sound's file by absolute path (custom stream drivers can use it)<br>
