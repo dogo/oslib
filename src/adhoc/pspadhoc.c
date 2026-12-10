@@ -160,17 +160,20 @@ void _matchingCB(int unk1, int event, unsigned char *macSource, int size, void *
 	unsigned int flags = sceKernelCpuSuspendIntr();
 	struct remotePsp *pPsp = _findByMacAddress(macSource);
 
+	// A PSP can ask to connect before any hello of its reached us: the request makes it known too
+	if (pPsp == NULL && (event == MATCHING_JOINED || event == MATCHING_SELECTED) &&
+	    (pPsp = _newSlot(macSource)) != NULL) {
+		memset(pPsp, 0, sizeof(*pPsp));
+		memcpy(pPsp->macAddress, macSource, 6 * sizeof(u8));
+		// a hello's data is the nickname, size bytes, not NUL-terminated
+		if (event == MATCHING_JOINED && data != NULL && size > 0)
+			memcpy(pPsp->name, data, size < (int)sizeof(pPsp->name) ? size : (int)sizeof(pPsp->name) - 1);
+		pPsp->connectionState = OSL_ADHOC_JOINED;
+		allRemotePSPCount++;
+	}
+
 	switch (event) {
 	case MATCHING_JOINED: // A psp has joined
-		if (pPsp == NULL && (pPsp = _newSlot(macSource)) != NULL) { // it's a new PSP, we add it to the list
-			memset(pPsp, 0, sizeof(*pPsp));
-			memcpy(pPsp->macAddress, macSource, 6 * sizeof(u8));
-			// the nickname is size bytes, not NUL-terminated
-			if (data != NULL && size > 0)
-				memcpy(pPsp->name, data, size < (int)sizeof(pPsp->name) ? size : (int)sizeof(pPsp->name) - 1);
-			pPsp->connectionState = OSL_ADHOC_JOINED;
-			allRemotePSPCount++;
-		}
 		break;
 	case MATCHING_DISCONNECT: // A psp has given up
 		if (pPsp != NULL) {
