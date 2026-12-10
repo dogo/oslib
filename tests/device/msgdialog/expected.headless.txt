@@ -1,0 +1,8 @@
+yes/no, X -> No                                  PASS
+yes/no, Left then X -> Yes                       PASS
+yes/no, O -> Back                                PASS
+plain message closed by O: button 0, result 0
+plain message closes                             PASS
+error dialog closed by O: button 0, result 0
+error dialog closes                              PASS
+DONE

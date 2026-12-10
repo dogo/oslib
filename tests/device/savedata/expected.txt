@@ -1,0 +1,10 @@
+autosave 1000 bytes                          PASS
+autoload them back                           PASS
+...same bytes                                PASS
+autosave 3000 other bytes over it            PASS
+autoload them back                           PASS
+...same bytes                                PASS
+autoload of a missing save -> 0x80110307
+...fails                                     PASS
+save removed                                 PASS
+DONE

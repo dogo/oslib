@@ -1,0 +1,21 @@
+connect                                      PASS
+send 5 bytes                                 PASS
+receive them back                            PASS
+send 64 KB                                   PASS
+receive 64 KB back, same bytes               PASS
+set has the socket                           PASS
+select, nothing waiting -> 0                 PASS
+select, echo waiting -> 1, socket in set     PASS
+...and it reads                              PASS
+removed from the set                         PASS
+select beyond FD_SETSIZE -> -1               PASS
+peer closes: receive -> 0                    PASS
+connect to a port nobody listens on -> 0     PASS
+connect to a malformed address -> 0          PASS
+connect to NULL -> 0                         PASS
+bind                                         PASS
+listen                                       PASS
+accept the server's connection               PASS
+receive from it                              PASS
+server saw it delivered                      PASS
+DONE
