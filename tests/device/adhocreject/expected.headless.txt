@@ -1,0 +1,15 @@
+== result-A.txt
+oslAdhocInit                             PASS
+first request                            PASS
+rejected peer back to JOINED             PASS
+second request from the same PSP         PASS
+connection established                   PASS
+oslAdhocTerm                             PASS
+DONE
+== result-B.txt
+oslAdhocInit                             PASS
+first request rejected (JOINED)          PASS
+peer back to JOINED                      PASS
+second request accepted                  PASS
+oslAdhocTerm                             PASS
+DONE

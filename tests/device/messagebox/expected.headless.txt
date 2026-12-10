@@ -1,0 +1,8 @@
+drawing before the first box: 1
+X -> OSL_MB_YES                              PASS
+drawing state after it as before             PASS
+square -> OSL_MB_CANCEL                      PASS
+still drawing after it, as before            PASS
+draw buffer restored                         PASS
+box without buttons closed by X -> 0         PASS
+DONE

@@ -629,6 +629,25 @@ static void test_connection_interleavings(void) {
 	oslAdhocTerm();
 }
 
+// A PSP whose hello never reached us can still ask to connect: its request makes it known
+static void test_request_from_unknown_psp(void) {
+	CHECK_EQ(oslAdhocInit("ULUS99999"), 0);
+	peerEvent(MATCHING_SELECTED, 0xB2);
+	struct remotePsp *bob = oslAdhocGetConnectionRequest();
+	CHECK(bob != NULL);
+	CHECK_EQ(bob->macAddress[5], 0xB2);
+	CHECK_EQ(bob->connectionState, OSL_ADHOC_SELECTED);
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
+	CHECK(oslAdhocGetPspByIndex(0) == bob);
+	join(0xB2, "Bob", 3); // its hello coming later keeps the request and brings the nickname
+	CHECK(strcmp(bob->name, "Bob") == 0);
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
+	CHECK_EQ(bob->connectionState, OSL_ADHOC_SELECTED);
+	peerEvent(MATCHING_ACCEPTED, 0xC3); // other events from an unknown PSP still add nothing
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
+	oslAdhocTerm();
+}
+
 static void test_term_order_and_reset(void) {
 	CHECK_EQ(oslAdhocInit("ULUS99999"), 0);
 	join(0xA1, NULL, 0);
@@ -719,6 +738,7 @@ int main(void) {
 	test_ctl_poll_failures();
 	test_pdp_guards();
 	test_connection_interleavings();
+	test_request_from_unknown_psp();
 	test_term_order_and_reset();
 	test_concurrent_peer_access();
 	return TEST_RESULT();

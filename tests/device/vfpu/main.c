@@ -21,7 +21,12 @@ static void sweep(const char *name, float (*fn)(float, float), double (*ref)(dou
 	for (int i = 0; i <= 1000; i++) {
 		float a = from + (to - from) * i / 1000;
 		double err = fabs(fn(a, dist) - ref(a * scale) * dist) / fabs(dist);
-		if (err > worst) worst = err, at = a;
+		// A NaN compares false with anything: count it as the worst, and keep it
+		if (isnan(err) || err > worst) {
+			worst = err, at = a;
+			if (isnan(err))
+				break;
+		}
 	}
 	// The VFPU's sin/cos are accurate to a few ulp near 1; 1e-5 catches a wrong register or opcode
 	fprintf(f, "%-14s [%7.1f, %7.1f] x%-5g worst %.2e at %9.3f %s\n", name, from, to, dist, worst, at,
