@@ -31,10 +31,12 @@
 /** Matching states for AdHoc operations. */
 #define MATCHING_JOINED                 0x1  ///< Another PSP has joined.
 #define MATCHING_SELECTED               0x2  ///< Another PSP selected to match.
+#define MATCHING_LEFT                   0x3  ///< Another PSP left matching.
 #define MATCHING_REJECTED               0x4  ///< The request has been rejected.
 #define MATCHING_CANCELED               0x5  ///< The request has been cancelled.
 #define MATCHING_ACCEPTED               0x6  ///< The request has been accepted.
 #define MATCHING_ESTABLISHED            0x7  ///< Connection established between PSPs.
+#define MATCHING_TIMEOUT                0x8  ///< A PSP timed out.
 #define MATCHING_DISCONNECT             0xa  ///< A PSP has quit.
 
 /** AdHoc initialization states. */

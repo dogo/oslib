@@ -177,6 +177,8 @@ void _matchingCB(int unk1, int event, unsigned char *macSource, int size, void *
 	switch (event) {
 	case MATCHING_JOINED: // A psp has joined
 		break;
+	case MATCHING_LEFT:
+	case MATCHING_TIMEOUT:
 	case MATCHING_DISCONNECT: // A psp has given up
 		if (pPsp != NULL) {
 			pPsp->connectionState = OSL_ADHOC_DISCONNECTED;
