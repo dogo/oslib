@@ -1,3 +1,11 @@
+## Version 1.7.1
+
+Added: Device tests run in PPSSPP 2.0 headless (run.py --headless), including tests for several PSPs at once, scripted buttons and networking<br>
+Added: On-device tests for ad hoc pairing, rejection, leaving and filtering, message box, message dialog, OSK, keys, sockets and save data<br>
+Fixed: Ad hoc: a connection request from a PSP not seen yet was dropped; it now adds the PSP, and its later hello fills in its nickname<br>
+Fixed: oslNetSocketSetSelect left every socket in the set when none was ready<br>
+Updated: The HTTP test runs with the device tests in PPSSPP headless instead of the PPSSPP Flatpak<br>
+
 ## Version 1.7.0
 
 Added: intraFontSJIS is built into libosl.a<br>

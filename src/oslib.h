@@ -62,7 +62,7 @@ extern "C" {
  */
 
 /** @brief OSLib version. */
-#define OSL_VERSION "1.7.0"
+#define OSL_VERSION "1.7.1"
 
 /** @brief Initializes the library.
  *
