@@ -211,7 +211,10 @@ def main():
             sys.exit(f"{t}: build failed")
 
     if args.headless:
-        sys.exit(1 if run_headless(tests, args.headless, args.update) else 0)
+        # Tests run from their own directory: a path with a directory in it is relative to ours,
+        # a bare name is looked up in PATH
+        emulator = os.path.abspath(args.headless) if os.sep in args.headless else args.headless
+        sys.exit(1 if run_headless(tests, emulator, args.update) else 0)
 
     # Another usbhostfs_pc (e.g. left over from a killed run) can grab the PSP when PSPLink
     # reconnects after a test, and this run then never sees the test end
