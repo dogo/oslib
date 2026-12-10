@@ -8,7 +8,11 @@ Both are compared with the expected.txt/expected.png recorded on a real PSP;
 --update records them instead, after an intended change. Exits non-zero if any
 test fails, differs from its expected output, writes no result or hangs.
 
-    tests/device/run.py [--update] [--port 10000] [test ...]
+--headless PPSSPPHeadless runs them in PPSSPP (2.0 or later) instead, no PSP needed. Where the
+emulator's output differs from the PSP's, it is recorded next to the PSP's as
+expected.headless.txt/.png (--headless --update writes those) and compared with instead.
+
+    tests/device/run.py [--update] [--port 10000 | --headless PATH] [test ...]
 """
 import argparse
 import difflib
@@ -24,11 +28,22 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TIMEOUT = 60  # seconds for one test to finish and PSPLink to reconnect
 
 
-def compare(t, update):
+def compare(t, update, headless=False):
     """Problems with this test's outputs against its expected ones (none if --update)."""
     problems = []
     for out, exp in (("result.txt", "expected.txt"), ("screen.png", "expected.png")):
         out, exp = os.path.join(HERE, t, out), os.path.join(HERE, t, exp)
+        if headless:
+            emu = exp.replace("expected.", "expected.headless.")
+            if update:
+                # Record the emulator's output only where it differs from the PSP's
+                if os.path.exists(out) and os.path.exists(exp) and open(out, "rb").read() == open(exp, "rb").read():
+                    if os.path.exists(emu):
+                        os.remove(emu)
+                    continue
+                exp = emu
+            elif os.path.exists(emu):
+                exp = emu
         if not os.path.exists(out):
             # A test may write no screenshot, unless one was recorded for it
             if os.path.exists(exp) and not update:
@@ -58,12 +73,61 @@ def shell_ready(port):
     return False
 
 
+def report(t, finished, text, update, headless=False):
+    """Print the test's result and return whether it passed."""
+    ok = bool(finished and text)
+    # A recorded emulator output may hold FAIL lines (PSP behaviour PPSSPP doesn't model), and
+    # --headless --update records whatever the emulator gives
+    recorded = headless and os.path.exists(os.path.join(HERE, t, "expected.headless.txt"))
+    if ok and not recorded and not (headless and update):
+        ok = "FAIL" not in text and " NO" not in text
+    problems = compare(t, update, headless) if ok else []
+    ok = ok and not problems
+    print(f"{'PASS' if ok else 'FAIL'} {t}" + ("" if finished else " (timed out)"))
+    print("".join("    " + line + "\n" for line in text.splitlines() + problems), end="")
+    return ok
+
+
+def run_headless(tests, emulator, update):
+    """Run the tests in PPSSPPHeadless; return the ones that failed."""
+    # Ad hoc tests need WLAN and a server; the emulator doesn't keep appended config
+    ini = os.path.join(HERE, "headless.ini")
+    with open(ini, "w") as f:
+        f.write("[Network]\nEnableWlan = True\nEnableAdhocServer = True\nproAdhocServer = 127.0.0.1\n")
+    failed = []
+    try:
+        for t in tests:
+            for f in ("result.txt", "screen.png"):
+                if os.path.exists(os.path.join(HERE, t, f)):
+                    os.remove(os.path.join(HERE, t, f))
+            # host0: is tests/device, as with PSPLink, so tests can read each other's files
+            cmd = [emulator, "--root", HERE, f"--appendconfig={ini}", "--adhoc-server",
+                   "--timeout", str(TIMEOUT), os.path.join(HERE, t, f"{t}.prx")]
+            try:
+                run = subprocess.run(cmd, cwd=os.path.join(HERE, t), stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT + 30)
+                finished, out = run.returncode == 0, run.stdout
+            except subprocess.TimeoutExpired as e:
+                finished, out = False, e.stdout or ""
+                out = out.decode(errors="replace") if isinstance(out, bytes) else out
+            result = os.path.join(HERE, t, "result.txt")
+            text = open(result).read() if os.path.exists(result) else ""
+            if not report(t, finished, text, update, headless=True):
+                failed.append(t)
+            if not finished:
+                print("".join("    " + line + "\n" for line in out.splitlines()[-15:]), end="")
+    finally:
+        os.remove(ini)
+    return failed
+
+
 def main():
     # Run the finally below on SIGTERM too (e.g. from timeout), so usbhostfs_pc isn't left holding the port
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=10000, help="usbhostfs_pc/pspsh base port")
     parser.add_argument("--update", action="store_true", help="record the outputs as the expected ones")
+    parser.add_argument("--headless", metavar="PATH", help="run in this PPSSPPHeadless instead of on a PSP")
     parser.add_argument("tests", nargs="*", help="test directories (default: all)")
     args = parser.parse_args()
     tests = args.tests or sorted(d for d in os.listdir(HERE) if os.path.exists(os.path.join(HERE, d, "makefile")))
@@ -72,6 +136,9 @@ def main():
         # -B: the makefiles don't depend on libosl.a, so force a relink against the installed one
         if subprocess.run(["make", "-B", "-C", os.path.join(HERE, t)], stdout=subprocess.DEVNULL).returncode:
             sys.exit(f"{t}: build failed")
+
+    if args.headless:
+        sys.exit(1 if run_headless(tests, args.headless, args.update) else 0)
 
     # Another usbhostfs_pc (e.g. left over from a killed run) can grab the PSP when PSPLink
     # reconnects after a test, and this run then never sees the test end
@@ -121,12 +188,7 @@ def main():
             finished = connected.acquire(timeout=TIMEOUT)
             result = os.path.join(HERE, t, "result.txt")
             text = open(result).read() if os.path.exists(result) else ""
-            ok = finished and text and "FAIL" not in text and " NO" not in text
-            problems = compare(t, args.update) if ok else []
-            ok = ok and not problems
-            print(f"{'PASS' if ok else 'FAIL'} {t}" + ("" if finished else " (timed out)"))
-            print("".join("    " + line + "\n" for line in text.splitlines() + problems), end="")
-            if not ok:
+            if not report(t, finished, text, args.update):
                 failed.append(t)
             if not finished:
                 print("\n".join(log[-15:]))

@@ -1,0 +1,5 @@
+lp2.at3   frames 87 (want 87) peak  3024 439 Hz sum 406127f9 PASS
+lp3.at3   frames 87 (want 87) peak  3024 439 Hz sum 4fa13211 PASS
+lp4.at3   frames 87 (want 87) peak  3024 439 Hz sum c002e84d PASS
+plus.at3  frames 44 (want 44) peak  2928 439 Hz sum 2833095d PASS
+plus40.at3 frames 44 (want 44) peak  2928 439 Hz sum 2833095d PASS

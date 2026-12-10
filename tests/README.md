@@ -59,9 +59,9 @@ This cleanup check also runs in the host-tests CI job.
 
 ## Device tests (`tests/device`)
 
-Behaviour that only real hardware shows (GE, VFPU, ...). PPSSPP is not a
+Behaviour that only real hardware shows (GE, VFPU, ...). PPSSPP before 2.0 is not a
 substitute: e.g. 1.20.4 does not model the GE texture cache, even with the
-software renderer.
+software renderer. PPSSPP 2.0 headless matches the PSP's output on most of them (see below).
 
 Each test runs once without UI, writes `result.txt` with a `PASS`/`FAIL` line
 per case next to itself (visual tests also save the frame they drew as
@@ -86,6 +86,21 @@ record; PSPLink is then reset. Only one `usbhostfs_pc` may run: a second one
 can grab the PSP when PSPLink reconnects after a test. `--port` changes the `usbhostfs_pc`/`pspsh`
 port (default 10000). The approach comes from
 [pspautotests](https://github.com/hrydgard/pspautotests).
+
+**In PPSSPP (no PSP):** with `PPSSPPHeadless` from PPSSPP 2.0 or later (the Linux AppImage
+ships it; `--appimage-extract` it),
+
+```sh
+tests/device/run.py --headless /path/to/PPSSPPHeadless   # all tests, or name some
+```
+
+runs each test in the emulator with `host0:` at `tests/device`, WLAN and its ad hoc server on.
+Outputs are compared with the PSP's `expected.txt`/`expected.png`, except where the emulator is
+known to differ: there `expected.headless.txt`/`.png` holds its output, and is compared with instead
+(it may contain `FAIL` lines for PSP behaviour the emulator doesn't model). PPSSPP 2.0 differs on
+`at3`/`mp3` (decoded PCM checksums), `bigdraw` (draws the 1100 px image right) and `soundload` (loads
+MP3/AT3 before `oslInitAudioME`). `--headless --update` records these files only where the output
+differs from the PSP's. The hardware stays the reference: record `expected.txt`/`.png` on a PSP.
 
 **From the memory stick:**
 

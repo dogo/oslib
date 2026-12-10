@@ -1,0 +1,3 @@
+tone44.mp3 frames  78 (want 76+) peak  2753 440 Hz sum e23e0e12 PASS
+tone48.mp3 frames  85 (want 83+) peak  2753 439 Hz sum 1b1101fa PASS
+tone22.mp3 frames  79 (want 76+) peak  2752 439 Hz sum 57c222e1 PASS
