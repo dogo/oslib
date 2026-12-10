@@ -1,4 +1,4 @@
-// oslNetGetFile against tests/ppsspp/httpget/server.py (run.sh starts it and PPSSPP): a
+// oslNetGetFile against server.py (run.py starts it in headless mode): a
 // download lands complete, a failed one returns an error and leaves an existing file as it
 // was, and a failed oslNetPostForm doesn't shut HTTP down for the calls after it.
 // oslNetPostForm's reply is a string, read in full, cut to the buffer, empty on failure.
