@@ -1,0 +1,9 @@
+oslVfpu_sinf   [   -7.0,     7.0] x1     worst 8.22e-07 at    -6.832 PASS
+oslVfpu_cosf   [   -7.0,     7.0] x1     worst 5.76e-07 at     5.320 PASS
+oslVfpu_sinf   [   -7.0,     7.0] x-250  worst 8.16e-07 at    -6.832 PASS
+oslVfpu_cosf   [    0.0,   100.0] x1000  worst 6.77e-06 at    96.000 PASS
+oslSin         [ -720.0,   720.0] x1     worst 3.95e-07 at  -660.960 PASS
+oslCos         [ -720.0,   720.0] x1     worst 4.39e-07 at   607.680 PASS
+oslSin         [    0.0,     1.5] x100   worst 2.06e-07 at     1.272 PASS
+oslCos         [ 3600.0,  3700.0] x16384 worst 2.94e-06 at  3686.500 PASS
+DONE

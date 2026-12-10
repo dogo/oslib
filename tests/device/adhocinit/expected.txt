@@ -1,0 +1,5 @@
+run 1: init 0, state 0, peers 0 PASS
+run 1: term -> state -1 PASS
+run 2: init 0, state 0, peers 0 PASS
+run 2: term -> state -1 PASS
+DONE
