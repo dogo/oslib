@@ -172,11 +172,12 @@ def run_headless(tests, emulator, update):
             n = instances(t)
             # A test's server.py answers it on 127.0.0.1:8123 while it runs
             server = None
-            if os.path.exists(os.path.join(d, "server.py")):
-                server = subprocess.Popen([sys.executable, "-I", "server.py", "8123"], cwd=d,
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                wait_for_server(8123)
             try:
+                # inside the try, so an interruption while it starts still stops it
+                if os.path.exists(os.path.join(d, "server.py")):
+                    server = subprocess.Popen([sys.executable, "-I", "server.py", "8123"], cwd=d,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    wait_for_server(8123)
                 finished, out = run_instances(emulator, t, ini, n)
             finally:
                 if server:
