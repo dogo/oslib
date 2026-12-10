@@ -1,0 +1,21 @@
+== result-A.txt
+oslAdhocInit                             PASS
+both other PSPs seen                     PASS
+request from B                           PASS
+pings from B received                    PASS
+nothing else returned for B              PASS
+oslAdhocTerm                             PASS
+DONE
+== result-B.txt
+oslAdhocInit                             PASS
+both other PSPs seen                     PASS
+connection to A accepted                 PASS
+pong from A                              PASS
+oslAdhocTerm                             PASS
+DONE
+== result-C.txt
+oslAdhocInit                             PASS
+both other PSPs seen                     PASS
+noise sent to A                          PASS
+oslAdhocTerm                             PASS
+DONE

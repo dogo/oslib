@@ -113,6 +113,10 @@ def run_instances(emulator, t, ini, n):
     prx = os.path.join(HERE, t, f"{t}.prx")
     # host0: is tests/device, as with PSPLink, so tests can read each other's files
     base = [emulator, "--root", HERE, f"--appendconfig={ini}", "--timeout", str(TIMEOUT)]
+    # A test can script the emulator, e.g. --press to hold buttons at given emulated times
+    extra = os.path.join(HERE, t, "headless.args")
+    if os.path.exists(extra):
+        base += open(extra).read().split()
     sync = None
     if n > 1:
         # As PPSSPP's Tools/adhoc_multi.py: instances at PSP speed, kept in step in emulated time
@@ -195,10 +199,11 @@ def main():
     args = parser.parse_args()
     tests = args.tests or sorted(d for d in os.listdir(HERE) if os.path.exists(os.path.join(HERE, d, "makefile")))
     if not args.headless:
-        pairs = [t for t in tests if instances(t) > 1]
-        if pairs:
-            print(f"skipped (need several PSPs; run with --headless): {' '.join(pairs)}")
-            tests = [t for t in tests if t not in pairs]
+        # PSPLink drives one PSP and presses no buttons
+        skip = [t for t in tests if instances(t) > 1 or os.path.exists(os.path.join(HERE, t, "headless.args"))]
+        if skip:
+            print(f"skipped (need several PSPs or scripted buttons; run with --headless): {' '.join(skip)}")
+            tests = [t for t in tests if t not in skip]
 
     for t in tests:
         # -B: the makefiles don't depend on libosl.a, so force a relink against the installed one

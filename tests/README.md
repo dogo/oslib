@@ -105,8 +105,9 @@ differs from the PSP's. The hardware stays the reference: record `expected.txt`/
 A test whose directory has an `instances` file runs on that many PSPs at once. In headless mode
 `run.py` starts that many emulator instances the way PPSSPP's `Tools/adhoc_multi.py` does (instance
 1 runs the ad hoc server, all at PSP speed and kept in step in emulated time, on fresh ports); each
-PSP writes `result-<role>.txt`, and these are compared as one `result.txt`. Over PSPLink, which
-drives one PSP, such tests are skipped.
+PSP writes `result-<role>.txt`, and these are compared as one `result.txt`. A `headless.args` file
+adds emulator options, e.g. `--press SECONDS:MASK,...` to hold buttons at given emulated times. Over
+PSPLink, which drives one PSP and presses no buttons, tests with either file are skipped.
 
 **From the memory stick:**
 
@@ -144,5 +145,9 @@ CI only checks that they build.
 | `mp3` | MP3 files decode frame by frame on the Media Engine with the right frame count, level, pitch and PCM: MPEG-1 44.1 kHz (with an ID3v2 tag) and 48 kHz, MPEG-2 22.05 kHz mono. Copy the `.mp3` files along with the EBOOT when running from the memory stick |
 | `vfpu` | `oslVfpu_sinf`/`oslVfpu_cosf` (radians) and `oslSin`/`oslCos` (degrees), which run hand-encoded VFPU instructions, match libm times the distance within 1e-5 over negative, fractional and large angles and negative distances |
 | `adhocpair` | Two PSPs (`instances`: 2, headless only for now): one sees the other and requests a connection, the other accepts it, also when the request arrives before any hello of the requester did, and a ping/pong goes through `oslAdhocSendData`/`oslAdhocReceiveData`; both terminate cleanly |
+| `adhocreject` | Two PSPs: a rejected connection request comes back as `OSL_ADHOC_JOINED` on both sides, and asking again gets accepted |
+| `adhocleave` | Two PSPs: when the connected peer leaves (`oslAdhocTerm`), the other sees it `OSL_ADHOC_DISCONNECTED`, the peer count drops to 0 and a new request to it fails at once |
+| `adhocfilter` | Three PSPs: while B pings A over a connection, C (connected to nobody) sends datagrams to A; `oslAdhocReceiveData` for B returns only B's |
+| `messagebox` | Buttons pressed by the emulator (`headless.args`): `oslMessageBox` returns the option of the button pressed, leaves the drawing state and draw buffer as it found them (also when opened while drawing), and a box without buttons closes with X; `screen.png` is the first box |
 | `adhocinit` | `oslAdhocInit` loads the ad hoc modules, joins a group alone and starts matching; `oslAdhocTerm` undoes it, so a second init succeeds. Needs the WLAN switch on; no second PSP |
 | `at3` | ATRAC3 at 132/105/66 kbps (block align 384/304/192, the last joint stereo) and ATRAC3plus, with and without Sony's fmt extension, decode frame by frame on the Media Engine with exactly data size / block align frames, the right level and pitch. `gen.sh` regenerates the files from a 440 Hz sine with [atracdenc](https://github.com/dcherednik/atracdenc). Copy the `.at3` files along with the EBOOT when running from the memory stick |
