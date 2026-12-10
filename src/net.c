@@ -685,6 +685,9 @@ int oslNetSocketSetSelect(unsigned int maxsockets, fd_set *set) {
 
 	if (numsockets < 0)
 		return -1;
+	// select may leave the set as it was when nothing is ready: say none is
+	if (numsockets == 0)
+		FD_ZERO(set);
 
 	return numsockets;
 }
