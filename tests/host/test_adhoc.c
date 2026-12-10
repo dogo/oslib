@@ -648,6 +648,45 @@ static void test_request_from_unknown_psp(void) {
 	oslAdhocTerm();
 }
 
+// Leaving or timing out disconnects the peer, and stacked departure events only count once
+static void test_leave_and_timeout_disconnect_peer(void) {
+	CHECK_EQ(oslAdhocInit("ULUS99999"), 0);
+	join(0xA1, "Alice", 5);
+	join(0xB2, "Bob", 3);
+	struct remotePsp *alice = oslAdhocGetPspByIndex(0);
+	struct remotePsp *bob = oslAdhocGetPspByIndex(1);
+
+	peerEvent(MATCHING_ESTABLISHED, 0xA1);
+	peerEvent(MATCHING_LEFT, 0xA1);
+	CHECK_EQ(alice->connectionState, OSL_ADHOC_DISCONNECTED);
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
+	CHECK(oslAdhocGetPspByMacAddress(alice->macAddress) == NULL);
+	CHECK(oslAdhocGetPspByIndex(0) == bob);
+	// A second departure event for the same PSP must not drop Bob from the count
+	peerEvent(MATCHING_TIMEOUT, 0xA1);
+	peerEvent(MATCHING_DISCONNECT, 0xA1);
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
+	CHECK_EQ(bob->connectionState, OSL_ADHOC_JOINED);
+
+	// Re-joining reuses Alice's slot, then timing out disconnects her again
+	join(0xA1, "Alice", 5);
+	CHECK(oslAdhocGetPspByMacAddress(alice->macAddress) == alice);
+	CHECK_EQ(alice->connectionState, OSL_ADHOC_JOINED);
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 2);
+
+	peerEvent(MATCHING_ESTABLISHED, 0xB2);
+	peerEvent(MATCHING_TIMEOUT, 0xB2);
+	CHECK_EQ(bob->connectionState, OSL_ADHOC_DISCONNECTED);
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
+	CHECK(oslAdhocGetPspByMacAddress(bob->macAddress) == NULL);
+
+	// Unknown peers timing out or leaving are ignored
+	peerEvent(MATCHING_LEFT, 0xC3);
+	peerEvent(MATCHING_TIMEOUT, 0xC3);
+	CHECK_EQ(oslAdhocGetRemotePspCount(), 1);
+	oslAdhocTerm();
+}
+
 static void test_term_order_and_reset(void) {
 	CHECK_EQ(oslAdhocInit("ULUS99999"), 0);
 	join(0xA1, NULL, 0);
@@ -739,6 +778,7 @@ int main(void) {
 	test_pdp_guards();
 	test_connection_interleavings();
 	test_request_from_unknown_psp();
+	test_leave_and_timeout_disconnect_peer();
 	test_term_order_and_reset();
 	test_concurrent_peer_access();
 	return TEST_RESULT();
