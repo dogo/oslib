@@ -98,7 +98,7 @@ def instances(t):
 
 
 def wait_for_server(port=27312, timeout=5.0):
-    """Wait until instance 1's ad hoc server listens: the others log in to it as they start."""
+    """Wait until a local server listens, e.g. instance 1's ad hoc server, which the others log in to."""
     end = time.time() + timeout
     while time.time() < end:
         try:
@@ -170,7 +170,19 @@ def run_headless(tests, emulator, update):
                 if f in ("result.txt", "screen.png") or f.startswith("result-"):
                     os.remove(os.path.join(d, f))
             n = instances(t)
-            finished, out = run_instances(emulator, t, ini, n)
+            # A test's server.py answers it on 127.0.0.1:8123 while it runs
+            server = None
+            try:
+                # inside the try, so an interruption while it starts still stops it
+                if os.path.exists(os.path.join(d, "server.py")):
+                    server = subprocess.Popen([sys.executable, "-I", "server.py", "8123"], cwd=d,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    wait_for_server(8123)
+                finished, out = run_instances(emulator, t, ini, n)
+            finally:
+                if server:
+                    server.kill()
+                    server.wait()
             if n > 1:
                 # Each PSP writes result-<role>.txt; compare them as one
                 parts = sorted(f for f in os.listdir(d) if f.startswith("result-"))
@@ -199,10 +211,11 @@ def main():
     args = parser.parse_args()
     tests = args.tests or sorted(d for d in os.listdir(HERE) if os.path.exists(os.path.join(HERE, d, "makefile")))
     if not args.headless:
-        # PSPLink drives one PSP and presses no buttons
-        skip = [t for t in tests if instances(t) > 1 or os.path.exists(os.path.join(HERE, t, "headless.args"))]
+        # PSPLink drives one PSP, presses no buttons, and the PSP here has no Wi-Fi profile
+        skip = [t for t in tests if instances(t) > 1 or
+                any(os.path.exists(os.path.join(HERE, t, f)) for f in ("headless.args", "server.py"))]
         if skip:
-            print(f"skipped (need several PSPs or scripted buttons; run with --headless): {' '.join(skip)}")
+            print(f"skipped (need several PSPs, scripted buttons or networking; run with --headless): {' '.join(skip)}")
             tests = [t for t in tests if t not in skip]
 
     for t in tests:

@@ -39,24 +39,6 @@ injected), which can't be checked on the PSP: there a malloc after one failed on
 can crash or hang in the libc. `test_bgm` checks that truncated BGM headers and formats other
 than IMA-ADPCM are rejected, and that deleting a BGM frees all it allocated.
 
-## PPSSPP tests (`tests/ppsspp`)
-
-Behaviour that needs something a real PSP here can't provide, such as networking without a
-Wi-Fi profile. Each test has a `run.sh` that builds it against the installed `libosl.a`, runs
-it in the PPSSPP flatpak (restoring PPSSPP's ini afterwards) and compares `result.txt` with
-`expected.txt`.
-
-| Test | Covers |
-|---|---|
-| `httpget` | `oslNetGetFile` against a local server (`server.py`): a download lands complete; a 404, a connection cut short or a missing directory returns an error and leaves an existing file (and no `.oslpart`); a failed `oslNetPostForm` doesn't shut HTTP down for the next call; its reply (20000 bytes, several packets) comes back as a string in full, cut to a small buffer, and empty after a 404 |
-
-The `httpget` runner refuses an existing `PSP/GAME/httpget` directory, stops only the
-Flatpak instance it starts, and restores the ini on normal exit or interruption. If
-restoration fails, it reports and keeps `PSP/GAME/httpget/ini.bak` for recovery.
-`python3 tests/ppsspp/httpget/test_runner.py` checks cleanup using fake tools and private
-temporary paths, without running PPSSPP or changing the user's configuration.
-This cleanup check also runs in the host-tests CI job.
-
 ## Device tests (`tests/device`)
 
 Behaviour that only real hardware shows (GE, VFPU, ...). PPSSPP before 2.0 is not a
@@ -106,8 +88,10 @@ A test whose directory has an `instances` file runs on that many PSPs at once. I
 `run.py` starts that many emulator instances the way PPSSPP's `Tools/adhoc_multi.py` does (instance
 1 runs the ad hoc server, all at PSP speed and kept in step in emulated time, on fresh ports); each
 PSP writes `result-<role>.txt`, and these are compared as one `result.txt`. A `headless.args` file
-adds emulator options, e.g. `--press SECONDS:MASK,...` to hold buttons at given emulated times. Over
-PSPLink, which drives one PSP and presses no buttons, tests with either file are skipped.
+adds emulator options, e.g. `--press SECONDS:MASK,...` to hold buttons at given emulated times. A
+`server.py` is started for the test's run and answers it on `127.0.0.1:8123`. Over PSPLink, which
+drives one PSP, presses no buttons and has no Wi-Fi profile here, tests with any of these files are
+skipped.
 
 **From the memory stick:**
 
@@ -149,5 +133,6 @@ CI only checks that they build.
 | `adhocleave` | Two PSPs: when the connected peer leaves (`oslAdhocTerm`), the other sees it `OSL_ADHOC_DISCONNECTED`, the peer count drops to 0 and a new request to it fails at once |
 | `adhocfilter` | Three PSPs: while B pings A over a connection, C (connected to nobody) sends datagrams to A; `oslAdhocReceiveData` for B returns only B's |
 | `messagebox` | Buttons pressed by the emulator (`headless.args`): `oslMessageBox` returns the option of the button pressed, leaves the drawing state and draw buffer as it found them (also when opened while drawing), and a box without buttons closes with X; `screen.png` is the first box |
+| `httpget` | Networking against `server.py`: `oslNetGetFile` downloads a file complete; a 404, a connection cut short or a missing directory returns an error and leaves an existing file (and no `.oslpart`); a failed `oslNetPostForm` doesn't shut HTTP down for the next call; its reply (20000 bytes, several packets) comes back as a string in full, cut to a small buffer, and empty after a 404 |
 | `adhocinit` | `oslAdhocInit` loads the ad hoc modules, joins a group alone and starts matching; `oslAdhocTerm` undoes it, so a second init succeeds. Needs the WLAN switch on; no second PSP |
 | `at3` | ATRAC3 at 132/105/66 kbps (block align 384/304/192, the last joint stereo) and ATRAC3plus, with and without Sony's fmt extension, decode frame by frame on the Media Engine with exactly data size / block align frames, the right level and pitch. `gen.sh` regenerates the files from a 440 Hz sine with [atracdenc](https://github.com/dcherednik/atracdenc). Copy the `.at3` files along with the EBOOT when running from the memory stick |
