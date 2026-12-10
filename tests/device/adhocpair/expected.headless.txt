@@ -1,0 +1,13 @@
+== result-A.txt
+oslAdhocInit                         PASS
+connection request from the peer     PASS
+received ping, answered pong         PASS
+oslAdhocTerm                         PASS
+DONE
+== result-B.txt
+oslAdhocInit                         PASS
+peer found                           PASS
+connection request accepted          PASS
+sent ping, received pong             PASS
+oslAdhocTerm                         PASS
+DONE

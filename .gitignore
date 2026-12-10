@@ -25,6 +25,7 @@ tests/device/**/*.PBP
 tests/device/**/*.prx
 tests/device/**/*.SFO
 tests/device/**/result.txt
+tests/device/**/result-*.txt
 tests/device/**/screen.png
 tests/device/run.log
 tests/ppsspp/**/*.elf

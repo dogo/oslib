@@ -17,10 +17,13 @@ expected.headless.txt/.png (--headless --update writes those) and compared with 
 import argparse
 import difflib
 import os
+import random
 import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -88,29 +91,89 @@ def report(t, finished, text, update, headless=False):
     return ok
 
 
+def instances(t):
+    """How many PSPs the test runs on at once (its `instances` file; 1 without one)."""
+    path = os.path.join(HERE, t, "instances")
+    return int(open(path).read()) if os.path.exists(path) else 1
+
+
+def wait_for_server(port=27312, timeout=5.0):
+    """Wait until instance 1's ad hoc server listens: the others log in to it as they start."""
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
+            return
+        except OSError:
+            time.sleep(0.01)
+
+
+def run_instances(emulator, t, ini, n):
+    """Run test t on n emulator instances; return whether all exited cleanly, and their output."""
+    prx = os.path.join(HERE, t, f"{t}.prx")
+    # host0: is tests/device, as with PSPLink, so tests can read each other's files
+    base = [emulator, "--root", HERE, f"--appendconfig={ini}", "--timeout", str(TIMEOUT)]
+    sync = None
+    if n > 1:
+        # As PPSSPP's Tools/adhoc_multi.py: instances at PSP speed, kept in step in emulated time
+        # through a shared file, on fresh ports so sockets a previous run left in TIME_WAIT don't
+        # matter (10000 and up keeps the PSP's ports above 1024)
+        fd, sync = tempfile.mkstemp(prefix="ppsspp-sync-")
+        os.write(fd, bytes(4096))
+        os.close(fd)
+        base += ["--realtime", f"--sync-file={sync}", f"--sync-count={n}",
+                 f"--port-offset={random.randrange(10000, 11600)}"]
+    procs = []
+    try:
+        for i in range(n):
+            cmd = base + [f"--instance={i + 1}"] + (["--adhoc-server"] if i == 0 else []) + [prx]
+            log = tempfile.TemporaryFile()  # not a pipe: a full one would stop an instance, and the sync all
+            procs.append((subprocess.Popen(cmd, cwd=os.path.join(HERE, t), stdout=log,
+                                           stderr=subprocess.STDOUT), log))
+            if i == 0 and n > 1:
+                wait_for_server()
+        finished, out = True, ""
+        for proc, log in procs:
+            try:
+                finished = proc.wait(timeout=TIMEOUT + 30) == 0 and finished
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                finished = False
+            log.seek(0)
+            out += log.read().decode(errors="replace")
+            log.close()
+        return finished, out
+    finally:
+        for proc, _ in procs:
+            if proc.poll() is None:
+                proc.kill()
+        if sync:
+            os.remove(sync)
+
+
 def run_headless(tests, emulator, update):
     """Run the tests in PPSSPPHeadless; return the ones that failed."""
-    # Ad hoc tests need WLAN and a server; the emulator doesn't keep appended config
+    # Ad hoc tests need WLAN and instance 1's built-in server; the emulator doesn't keep appended config
     ini = os.path.join(HERE, "headless.ini")
     with open(ini, "w") as f:
-        f.write("[Network]\nEnableWlan = True\nEnableAdhocServer = True\nproAdhocServer = 127.0.0.1\n")
+        f.write("[Network]\nEnableWlan = True\nproAdhocServer = 127.0.0.1\n")
     failed = []
     try:
         for t in tests:
-            for f in ("result.txt", "screen.png"):
-                if os.path.exists(os.path.join(HERE, t, f)):
-                    os.remove(os.path.join(HERE, t, f))
-            # host0: is tests/device, as with PSPLink, so tests can read each other's files
-            cmd = [emulator, "--root", HERE, f"--appendconfig={ini}", "--adhoc-server",
-                   "--timeout", str(TIMEOUT), os.path.join(HERE, t, f"{t}.prx")]
-            try:
-                run = subprocess.run(cmd, cwd=os.path.join(HERE, t), stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT + 30)
-                finished, out = run.returncode == 0, run.stdout
-            except subprocess.TimeoutExpired as e:
-                finished, out = False, e.stdout or ""
-                out = out.decode(errors="replace") if isinstance(out, bytes) else out
-            result = os.path.join(HERE, t, "result.txt")
+            d = os.path.join(HERE, t)
+            for f in os.listdir(d):
+                if f in ("result.txt", "screen.png") or f.startswith("result-"):
+                    os.remove(os.path.join(d, f))
+            n = instances(t)
+            finished, out = run_instances(emulator, t, ini, n)
+            if n > 1:
+                # Each PSP writes result-<role>.txt; compare them as one
+                parts = sorted(f for f in os.listdir(d) if f.startswith("result-"))
+                with open(os.path.join(d, "result.txt"), "w") as r:
+                    r.write("".join(f"== {f}\n" + open(os.path.join(d, f)).read() for f in parts))
+                finished = finished and len(parts) == n
+            result = os.path.join(d, "result.txt")
             text = open(result).read() if os.path.exists(result) else ""
             if not report(t, finished, text, update, headless=True):
                 failed.append(t)
@@ -131,6 +194,11 @@ def main():
     parser.add_argument("tests", nargs="*", help="test directories (default: all)")
     args = parser.parse_args()
     tests = args.tests or sorted(d for d in os.listdir(HERE) if os.path.exists(os.path.join(HERE, d, "makefile")))
+    if not args.headless:
+        pairs = [t for t in tests if instances(t) > 1]
+        if pairs:
+            print(f"skipped (need several PSPs; run with --headless): {' '.join(pairs)}")
+            tests = [t for t in tests if t not in pairs]
 
     for t in tests:
         # -B: the makefiles don't depend on libosl.a, so force a relink against the installed one

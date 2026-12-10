@@ -102,6 +102,12 @@ known to differ: there `expected.headless.txt`/`.png` holds its output, and is c
 MP3/AT3 before `oslInitAudioME`). `--headless --update` records these files only where the output
 differs from the PSP's. The hardware stays the reference: record `expected.txt`/`.png` on a PSP.
 
+A test whose directory has an `instances` file runs on that many PSPs at once. In headless mode
+`run.py` starts that many emulator instances the way PPSSPP's `Tools/adhoc_multi.py` does (instance
+1 runs the ad hoc server, all at PSP speed and kept in step in emulated time, on fresh ports); each
+PSP writes `result-<role>.txt`, and these are compared as one `result.txt`. Over PSPLink, which
+drives one PSP, such tests are skipped.
+
 **From the memory stick:**
 
 ```sh
@@ -137,5 +143,6 @@ CI only checks that they build.
 | `soundprio` | With the main thread above the audio threads, `oslPlaySound` on a channel whose thread is ending lets that thread finish (it used to spin forever). The test times its wake-up into the few-us end window |
 | `mp3` | MP3 files decode frame by frame on the Media Engine with the right frame count, level, pitch and PCM: MPEG-1 44.1 kHz (with an ID3v2 tag) and 48 kHz, MPEG-2 22.05 kHz mono. Copy the `.mp3` files along with the EBOOT when running from the memory stick |
 | `vfpu` | `oslVfpu_sinf`/`oslVfpu_cosf` (radians) and `oslSin`/`oslCos` (degrees), which run hand-encoded VFPU instructions, match libm times the distance within 1e-5 over negative, fractional and large angles and negative distances |
+| `adhocpair` | Two PSPs (`instances`: 2, headless only for now): one sees the other and requests a connection, the other accepts it, also when the request arrives before any hello of the requester did, and a ping/pong goes through `oslAdhocSendData`/`oslAdhocReceiveData`; both terminate cleanly |
 | `adhocinit` | `oslAdhocInit` loads the ad hoc modules, joins a group alone and starts matching; `oslAdhocTerm` undoes it, so a second init succeeds. Needs the WLAN switch on; no second PSP |
 | `at3` | ATRAC3 at 132/105/66 kbps (block align 384/304/192, the last joint stereo) and ATRAC3plus, with and without Sony's fmt extension, decode frame by frame on the Media Engine with exactly data size / block align frames, the right level and pitch. `gen.sh` regenerates the files from a 440 Hz sine with [atracdenc](https://github.com/dcherednik/atracdenc). Copy the `.at3` files along with the EBOOT when running from the memory stick |
