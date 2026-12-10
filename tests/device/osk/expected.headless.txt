@@ -1,0 +1,4 @@
+Start                        -> 'abc', result 2 PASS
+X, Start                     -> 'abc1', result 2 PASS
+O, Start                     -> 'ab', result 2 PASS
+DONE

@@ -616,9 +616,12 @@ static void testSocketsAndFdSet(void) {
 	CHECK_EQ(oslNetSocketSetSelect(1, NULL), -1);
 	CHECK_EQ(oslNetSocketSetSelect((unsigned int)FD_SETSIZE + 1, &set), -1);
 	CHECK_EQ(selectCalls, 0);
+	oslNetSocketSetAdd(3, &set);
 	CHECK_EQ(oslNetSocketSetSelect((unsigned int)FD_SETSIZE, &set), 0);
 	CHECK_EQ(selectCalls, 1);
 	CHECK_EQ(lastSelectNfds, FD_SETSIZE);
+	// the mock, like PPSSPP's select, leaves the set as it was when nothing is ready
+	CHECK_EQ(oslNetSocketSetIsMember(3, &set), 0);
 
 	connectCalls = 0;
 	CHECK_EQ(oslNetSocketConnect(5, NULL, 80), 0);

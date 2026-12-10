@@ -295,6 +295,9 @@ int oslNetSocketSetIsMember(int socket, fd_set *set);
 /**
  * @brief Selects the ready sockets from a set of sockets.
  *
+ * Waits at most 1 ms. On return the set holds only the sockets ready to read: none when
+ * nothing is ready.
+ *
  * @param maxsockets The maximum number of sockets.
  * @param set The socket set to select from.
  * @return The number of ready sockets, otherwise an error code.

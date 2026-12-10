@@ -1,0 +1,9 @@
+oslWaitKey -> OSL_KEY_CROSS                          PASS
+...when it is pressed (1 s)                          PASS
+two keys at once -> CIRCLE | CROSS << 8              PASS
+Left held 1 s: 60 reads held, 1 pressed, 1 released
+held about 60 reads (1 s)                            PASS
+pressed once, released once                          PASS
+Right held 1 s, autorepeat 20/10: 60 held, 5 pressed, 1 released
+pressed again at reads 20, 30, ...                   PASS
+DONE
